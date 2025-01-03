@@ -1,42 +1,49 @@
 import asyncio
 from typing import Dict, List, Tuple, Any, Literal
 from loguru import logger
-from undetected_playwright.sync_api import sync_playwright
+from undetected_playwright.sync_api import sync_playwright, Error as PlaywrightError
 from playwright_stealth import stealth_sync
 from bs4 import BeautifulSoup
 import extruct
 import pymongo
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, text, exc as sa_exc
 import sqlalchemy
 from datetime import datetime
+import os
 
-# Assuming these configurations are needed and defined outside this scope
-executable_path = '/home/amstel/.cache/ms-playwright/chromium-1112/chrome-linux/chrome'
-IS_HEADLESS = False
-BROWSER_SELECT = 'chromium'
+# Configuration using environment variables (recommended)
+EXECUTABLE_PATH = os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH', '/home/amstel/.cache/ms-playwright/chromium-1112/chrome-linux/chrome')
+IS_HEADLESS = os.environ.get('IS_HEADLESS', 'False').lower() == 'true'
+BROWSER_SELECT = os.environ.get('BROWSER_SELECT', 'chromium')
+
+MONGO_HOST = os.environ.get('MONGO_HOST', 'localhost')
+MONGO_PORT = int(os.environ.get('MONGO_PORT', '27017'))
+MONGO_READER_USER = os.environ.get('MONGO_READER_USER', 'reader')
+MONGO_READER_PASSWORD = os.environ.get('MONGO_READER_PASSWORD', 'reader')
+MONGO_WRITER_USER = os.environ.get('MONGO_WRITER_USER', 'writer')
+MONGO_WRITER_PASSWORD = os.environ.get('MONGO_WRITER_PASSWORD', 'writer')
+
+PG_USER = os.environ.get('PG_USER', 'scraperuser')
+PG_PASSWORD = os.environ.get('PG_PASSWORD', 'scraperpassword')
+PG_HOST = os.environ.get('PG_HOST', 'localhost')
+PG_PORT = os.environ.get('PG_PORT', '6432')
+PG_DATABASE = os.environ.get('PG_DATABASE', 'scraperdb')
+PG_SCHEMA = os.environ.get('PG_SCHEMA', 'washing_machine')
+PG_TABLE = os.environ.get('PG_TABLE', 'new_search_queue')
 
 MongoOperationType = Literal['write', 'read']
 MongoRole = Literal['reader', 'writer']
 
 CONFIG = {
-    'host': 'localhost',
-    'port': 27017,
+    'host': MONGO_HOST,
+    'port': MONGO_PORT,
 }
 
 CREDENTIALS = {
-    'reader': {'username': 'reader', 'password': 'reader'},
-    'writer': {'username': 'writer', 'password': 'writer'},
+    'reader': {'username': MONGO_READER_USER, 'password': MONGO_READER_PASSWORD},
+    'writer': {'username': MONGO_WRITER_USER, 'password': MONGO_WRITER_PASSWORD},
 }
-
-# PostgreSQL Configuration
-PG_USER = 'scraperuser'
-PG_PASSWORD = 'scraperpassword'
-PG_HOST = 'localhost'
-PG_PORT = '6432'
-PG_DATABASE = 'scraperdb'
-PG_SCHEMA = 'washing_machine'
-PG_TABLE = 'new_search_queue'
 
 class CaptchaDetected(Exception):
     """Custom exception raised when a captcha is detected."""
@@ -58,12 +65,17 @@ class MongoConnector:
         role = 'reader' if self.operation == 'read' else 'writer'
         username = CREDENTIALS.get(role).get('username')
         password = CREDENTIALS.get(role).get('password')
-        self.client = pymongo.MongoClient(
-            f"mongodb://{username}:{password}@{CONFIG.get('host')}:{CONFIG.get('port')}/"
-        )
-        self.db = self.client[self.db_name]
-        self.collection = self.db[self.collection_name]
-        logger.info(f"Successfully authenticated to MongoDB as {role}.")
+        try:
+            self.client = pymongo.MongoClient(
+                f"mongodb://{username}:{password}@{CONFIG.get('host')}:{CONFIG.get('port')}/"
+            )
+            self.client.admin.command('ping')  # Verify connection
+            self.db = self.client[self.db_name]
+            self.collection = self.db[self.collection_name]
+            logger.info(f"Successfully authenticated to MongoDB as {role}.")
+        except pymongo.errors.ConnectionFailure as e:
+            logger.error(f"Failed to connect to MongoDB: {e}")
+            raise
 
     def write_one(self, document: Dict):
         logger.info(f"Writing one document to MongoDB collection {self.db_name}.{self.collection_name}")
@@ -71,9 +83,14 @@ class MongoConnector:
             result = self.collection.insert_one(document)
             logger.info(f"Successfully wrote document with ID: {result.inserted_id}")
             return result.inserted_id
-        except Exception as e:
+        except pymongo.errors.PyMongoError as e:
             logger.error(f"Error writing to MongoDB: {e}")
             return None
+
+    def close(self):
+        if self.client:
+            self.client.close()
+            logger.info("MongoDB connection closed.")
 
 class MongoDataStorage:
     def __init__(self, db_name: str, product_collection: str, reviews_collection: str):
@@ -84,42 +101,46 @@ class MongoDataStorage:
 
     def save_product_data(self, product_details: Dict | None, reviews: List[Dict] | None):
         logger.info("Starting save_product_data process.")
-        if product_details:
-            logger.info("Product details found, attempting to save.")
-            product_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.product_collection)
-            product_id = product_connector.write_one(product_details)
-            if product_id:
-                logger.info(f"Product details saved with ID: {product_id}.")
-                if reviews:
-                    logger.info(f"Found {len(reviews)} reviews, attempting to save.")
-                    reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
-                    for review in reviews:
-                        review['product_id'] = product_id  # Link review to product
-                        reviews_connector.write_one(review)
-                    logger.info(f"{len(reviews)} reviews saved for product ID: {product_id}.")
-                else:
-                    logger.info(f"No reviews to save for product ID: {product_id}.")
-            else:
-                logger.warning("Failed to save product details.")
-        else:
-            logger.warning("No product details to save.")
+        product_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.product_collection)
+        reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
 
-        if reviews and not product_details:
-            logger.warning("Reviews found but no product details. Saving reviews without linking to a product.")
-            reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
-            for review in reviews:
-                reviews_connector.write_one(review)
-            logger.info(f"{len(reviews)} reviews saved independently.")
-        elif reviews and product_details and not product_id:
-            logger.warning("Reviews found, but failed to save product details. Saving reviews without linking.")
-            reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
-            for review in reviews:
-                reviews_connector.write_one(review)
-            logger.info(f"{len(reviews)} reviews saved independently due to product save failure.")
-        elif not reviews and product_details and not product_id:
-            logger.info("No reviews to save and failed to save product details.")
-        elif not reviews and not product_details:
-            logger.info("No product details or reviews to save.")
+        try:
+            if product_details:
+                logger.info("Product details found, attempting to save.")
+                product_id = product_connector.write_one(product_details)
+                if product_id:
+                    logger.info(f"Product details saved with ID: {product_id}.")
+                    if reviews:
+                        logger.info(f"Found {len(reviews)} reviews, attempting to save.")
+                        for review in reviews:
+                            review['product_id'] = product_id  # Link review to product
+                            reviews_connector.write_one(review)
+                        logger.info(f"{len(reviews)} reviews saved for product ID: {product_id}.")
+                    else:
+                        logger.info(f"No reviews to save for product ID: {product_id}.")
+                else:
+                    logger.warning("Failed to save product details.")
+            else:
+                logger.warning("No product details to save.")
+
+            if reviews and not product_details:
+                logger.warning("Reviews found but no product details. Saving reviews without linking to a product.")
+                for review in reviews:
+                    reviews_connector.write_one(review)
+                logger.info(f"{len(reviews)} reviews saved independently.")
+            elif reviews and product_details and not product_id:
+                logger.warning("Reviews found, but failed to save product details. Saving reviews without linking.")
+                for review in reviews:
+                    reviews_connector.write_one(review)
+                logger.info(f"{len(reviews)} reviews saved independently due to product save failure.")
+            elif not reviews and product_details and not product_id:
+                logger.info("No reviews to save and failed to save product details.")
+            elif not reviews and not product_details:
+                logger.info("No product details or reviews to save.")
+        finally:
+            product_connector.close()
+            reviews_connector.close()
+
         logger.info("Finished save_product_data process.")
 
 class PostgresConnector:
@@ -130,18 +151,29 @@ class PostgresConnector:
     def _create_engine(self):
         logger.info("Creating SQLAlchemy engine for PostgreSQL.")
         connection_str = f'postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}'
-        engine = create_engine(connection_str)
-        logger.info("Successfully created SQLAlchemy engine.")
-        return engine
+        try:
+            engine = create_engine(connection_str)
+            # Test the connection
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+            logger.info("Successfully created SQLAlchemy engine and tested connection.")
+            return engine
+        except sa_exc.SQLAlchemyError as e:
+            logger.error(f"Error creating SQLAlchemy engine: {e}")
+            raise
 
     def get_unsearched_products(self) -> pd.DataFrame:
         logger.info("Fetching unsearched products from PostgreSQL.")
         query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched = -1")
-        with self.engine.connect() as connection:
-            result = connection.execute(query)
-            df = pd.DataFrame(result.fetchall(), columns=result.keys())
-        logger.info(f"Found {len(df)} unsearched products.")
-        return df
+        try:
+            with self.engine.connect() as connection:
+                result = connection.execute(query)
+                df = pd.DataFrame(result.fetchall(), columns=result.keys())
+            logger.info(f"Found {len(df)} unsearched products.")
+            return df
+        except sa_exc.SQLAlchemyError as e:
+            logger.error(f"Error fetching unsearched products from PostgreSQL: {e}")
+            return pd.DataFrame()  # Return an empty DataFrame to avoid breaking the loop
 
     def update_search_status(self, product_id: int, searched: int, scraped: int, yandex_link: str = None, yandex_name: str = None):
         """
@@ -155,13 +187,16 @@ class PostgresConnector:
             f"SET searched = :searched, scraped = :scraped, product_details_yandex_link = :yandex_link, product_yandex_name = :yandex_name "
             f"WHERE id = :product_id"  # This WHERE clause ensures only the specified product is updated
         )
-        with self.engine.connect() as connection:
-            connection.execute(
-                query,
-                {"product_id": product_id, "searched": searched, "scraped": scraped, "yandex_link": yandex_link, "yandex_name": yandex_name}
-            )
-            connection.commit()
-        logger.info(f"Successfully updated search status for product_id: {product_id}.")
+        try:
+            with self.engine.connect() as connection:
+                connection.execute(
+                    query,
+                    {"product_id": product_id, "searched": searched, "scraped": scraped, "yandex_link": yandex_link, "yandex_name": yandex_name}
+                )
+                connection.commit()
+            logger.info(f"Successfully updated search status for product_id: {product_id}.")
+        except sa_exc.SQLAlchemyError as e:
+            logger.error(f"Error updating search status for product_id {product_id}: {e}")
 
 class WebScraper:
     def __init__(self, executable_path: str, headless: bool, browser_select: str, db_name: str):
@@ -186,6 +221,9 @@ class WebScraper:
         query_string = '&'.join([f'{k}={v.replace(" ", "+")}' for k, v in params.items()])
         search_url = f'{url}?{query_string}'
 
+        browser = None
+        context = None
+        page = None
         try:
             with sync_playwright() as p:
                 logger.info(f"Launching Playwright browser: {self.browser_select}")
@@ -209,14 +247,31 @@ class WebScraper:
                 soup = BeautifulSoup(content, "html.parser")
                 best_link, best_text = self._google_find_link(soup, user_query)
 
-                context.close()
-                browser.close()
                 logger.info("Google search completed.")
                 return best_link, best_text, False
 
-        except Exception as e:
-            logger.error(f"Error during Google search: {e}")
+        except PlaywrightError as e:
+            logger.error(f"Playwright error during Google search: {e}")
             return None, None, True
+        except Exception as e:
+            logger.error(f"Unexpected error during Google search: {e}")
+            return None, None, True
+        finally:
+            if page:
+                try:
+                    page.close()
+                except:
+                    pass
+            if context:
+                try:
+                    context.close()
+                except:
+                    pass
+            if browser:
+                try:
+                    browser.close()
+                except:
+                    pass
 
     def _google_find_link(self, soup: BeautifulSoup, user_query: str) -> Tuple[str | None, str | None]:
         """Finds the best matching link from Google search results."""
@@ -249,8 +304,8 @@ class WebScraper:
                         best_score = score
                         best_link = article_href
                         best_text = article_text
-            except Exception:
-                pass  # Ignore errors during link parsing
+            except Exception as e:
+                logger.debug(f"Error parsing Google search result: {e}")
 
         logger.info(f"Best link found: {best_link}, with text: {best_text}")
         return best_link, best_text
@@ -258,6 +313,9 @@ class WebScraper:
     def scrape_page_playwright(self, url_path: str) -> Tuple[Dict | None, List[Dict] | None, bool]:
         """Scrapes a web page using Playwright and extracts product details and reviews."""
         logger.info(f"Scraping page with Playwright: {url_path}")
+        browser = None
+        context = None
+        page = None
         try:
             with sync_playwright() as p:
                 logger.info(f"Launching Playwright browser: {self.browser_select}")
@@ -283,21 +341,36 @@ class WebScraper:
                 product_details = self._parse_product(mdata)
                 reviews = self._parse_reviews(mdata)
 
-                context.close()
-                browser.close()
                 logger.info(f"Successfully scraped page: {url_path}")
                 return product_details, reviews, False
 
-        except Exception as e:
-            logger.error(f"Error during scraping of {url_path}: {e}")
+        except PlaywrightError as e:
+            logger.error(f"Playwright error during scraping of {url_path}: {e}")
             return None, None, True
+        except Exception as e:
+            logger.error(f"Unexpected error during scraping of {url_path}: {e}")
+            return None, None, True
+        finally:
+            if page:
+                try:
+                    page.close()
+                except:
+                    pass
+            if context:
+                try:
+                    context.close()
+                except:
+                    pass
+            if browser:
+                try:
+                    browser.close()
+                except:
+                    pass
 
     def _parse_product(self, mdata: List[Dict]) -> Dict | None:
         """Parses product details from microdata."""
-        logger.info("Parsing product details from microdata (1)")
-        logger.info(f"Parsing product details from microdata (2), {mdata}")
+        logger.info("Parsing product details from microdata.")
         for el in mdata:
-            logger.info(f"Parsing product details from microdata (3), {el}")
             if el.get('type') == 'https://schema.org/Product':
                 properties = el.get('properties', {})
                 aggregate_rating = properties.get('aggregateRating', {}).get('properties', {})
@@ -313,15 +386,14 @@ class WebScraper:
                     'product_rating_count': aggregate_rating.get('ratingCount'),
                     'product_review_count': aggregate_rating.get('reviewCount'),
                 }
-                logger.critical(f"Successfully parsed product details: {product_data.get('product_name')}")
+                logger.info(f"Successfully parsed product details: {product_data.get('product_name')}")
                 return product_data
         logger.info("No product details found in microdata.")
         return None
 
     def _parse_reviews(self, mdata: List[Dict]) -> List[Dict] | None:
         """Parses reviews from microdata."""
-        logger.info("Parsing reviews from microdata (1).")
-        logger.info(f"Parsing reviews from microdata (2), {mdata}")
+        logger.info("Parsing reviews from microdata.")
         for el in mdata:
             if el.get('type') == 'https://schema.org/Product':
                 reviews_data = []
@@ -329,7 +401,6 @@ class WebScraper:
                 reviews = properties.get('review')
                 if isinstance(reviews, list):
                     for review in reviews:
-                        logger.info(f"Parsing reviews from microdata (3), {review}")
                         if isinstance(review, dict) and 'properties' in review:
                             review_properties = review['properties']
                             review_rating = review_properties.get('reviewRating', {}).get('properties', {})
@@ -374,13 +445,17 @@ class WebScraper:
 def main():
     logger.info("Starting main scraping process.")
     scraper = WebScraper(
-        executable_path=executable_path,
+        executable_path=EXECUTABLE_PATH,
         headless=IS_HEADLESS,
         browser_select=BROWSER_SELECT,
         db_name='scraped_data'  # Specify your MongoDB database name
     )
     postgres = PostgresConnector()
     unsearched_products = postgres.get_unsearched_products()
+
+    if unsearched_products.empty:
+        logger.info("No unsearched products found. Exiting.")
+        return
 
     logger.info(f"Processing {len(unsearched_products)} unsearched products.")
     try:
