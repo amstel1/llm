@@ -290,8 +290,10 @@ class WebScraper:
 
     def _parse_product(self, mdata: List[Dict]) -> Dict | None:
         """Parses product details from microdata."""
-        logger.info("Parsing product details from microdata.")
+        logger.info("Parsing product details from microdata (1)")
+        logger.info(f"Parsing product details from microdata (2), {mdata}")
         for el in mdata:
+            logger.info(f"Parsing product details from microdata (3), {el}")
             if el.get('type') == 'https://schema.org/Product':
                 properties = el.get('properties', {})
                 aggregate_rating = properties.get('aggregateRating', {}).get('properties', {})
@@ -307,7 +309,7 @@ class WebScraper:
                     'product_rating_count': aggregate_rating.get('ratingCount'),
                     'product_review_count': aggregate_rating.get('reviewCount'),
                 }
-                logger.info(f"Successfully parsed product details: {product_data.get('product_name')}")
+                logger.critical(f"Successfully parsed product details: {product_data.get('product_name')}")
                 return product_data
         logger.info("No product details found in microdata.")
         return None
