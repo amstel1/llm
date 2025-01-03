@@ -132,7 +132,7 @@ class PostgresConnector:
 
     def get_unsearched_products(self) -> pd.DataFrame:
         logger.info("Fetching unsearched products from PostgreSQL.")
-        query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched IS NULL")
+        query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched = -1")
         with self.engine.connect() as connection:
             result = connection.execute(query)
             df = pd.DataFrame(result.fetchall(), columns=result.keys())
@@ -308,7 +308,8 @@ class WebScraper:
 
     def _parse_reviews(self, mdata: List[Dict]) -> List[Dict] | None:
         """Parses reviews from microdata."""
-        logger.info("Parsing reviews from microdata.")
+        logger.info("Parsing reviews from microdata (1).")
+        logger.info(f"Parsing reviews from microdata (2), {mdata}")
         for el in mdata:
             if el.get('type') == 'https://schema.org/Product':
                 reviews_data = []
@@ -316,6 +317,7 @@ class WebScraper:
                 reviews = properties.get('review')
                 if isinstance(reviews, list):
                     for review in reviews:
+                        logger.info(f"Parsing reviews from microdata (3), {review}")
                         if isinstance(review, dict) and 'properties' in review:
                             review_properties = review['properties']
                             review_rating = review_properties.get('reviewRating', {}).get('properties', {})
