@@ -6,6 +6,10 @@ from playwright_stealth import stealth_sync
 from bs4 import BeautifulSoup
 import extruct
 import pymongo
+import pandas as pd
+from sqlalchemy import create_engine, text
+import sqlalchemy
+from datetime import datetime
 
 # Assuming these configurations are needed and defined outside this scope
 executable_path = '/home/amstel/.cache/ms-playwright/chromium-1112/chrome-linux/chrome'
@@ -25,7 +29,17 @@ CREDENTIALS = {
     'writer': {'username': 'writer', 'password': 'writer'},
 }
 
+# PostgreSQL Configuration
+PG_USER = 'scraperuser'
+PG_PASSWORD = 'scraperpassword'
+PG_HOST = 'localhost'
+PG_PORT = '6432'
+PG_DATABASE = 'scraperdb'
+PG_SCHEMA = 'washing_machine'
+PG_TABLE = 'new_search_queue'
+
 class MongoConnector:
+    # ... (MongoConnector class as defined before)
     def __init__(self, operation: MongoOperationType, db_name: str, collection_name: str):
         self.operation = operation
         self.db_name = db_name
@@ -54,6 +68,7 @@ class MongoConnector:
             return None
 
 class MongoDataStorage:
+    # ... (MongoDataStorage class as defined before)
     def __init__(self, db_name: str, product_collection: str, reviews_collection: str):
         self.db_name = db_name
         self.product_collection = product_collection
@@ -76,6 +91,34 @@ class MongoDataStorage:
         else:
             logger.warning("No product details to save.")
 
+class PostgresConnector:
+    def __init__(self):
+        self.engine = self._create_engine()
+
+    def _create_engine(self):
+        connection_str = f'postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}'
+        return create_engine(connection_str)
+
+    def get_unsearched_products(self) -> pd.DataFrame:
+        query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched IS NULL")
+        with self.engine.connect() as connection:
+            result = connection.execute(query)
+            df = pd.DataFrame(result.fetchall(), columns=result.keys())
+        return df
+
+    def update_search_status(self, product_id: int, searched: int, scraped: int, yandex_link: str = None, yandex_name: str = None):
+        query = text(
+            f"UPDATE {PG_SCHEMA}.{PG_TABLE} "
+            f"SET searched = :searched, scraped = :scraped, product_details_yandex_link = :yandex_link, product_yandex_name = :yandex_name "
+            f"WHERE id = :product_id"
+        )
+        with self.engine.connect() as connection:
+            connection.execute(
+                query,
+                {"product_id": product_id, "searched": searched, "scraped": scraped, "yandex_link": yandex_link, "yandex_name": yandex_name}
+            )
+            connection.commit()
+
 class WebScraper:
     def __init__(self, executable_path: str, headless: bool, browser_select: str, db_name: str):
         self.executable_path = executable_path
@@ -83,9 +126,10 @@ class WebScraper:
         self.browser_select = browser_select
         self.data_storage = MongoDataStorage(
             db_name=db_name,
-            product_collection='new_product_details',
-            reviews_collection='new_product_reviews'
+            product_collection='product_details',
+            reviews_collection='product_reviews'
         )
+        self.postgres_connector = PostgresConnector()
 
     def search_google(self, user_query: str) -> Tuple[str | None, str | None, bool]:
         """Performs a Google search and returns the best matching link."""
@@ -234,37 +278,50 @@ class WebScraper:
                 return reviews_data
         return None
 
-    def run_scraping(self, search_query: str):
+    def run_scraping(self, search_query: str, product_id: int):
         """Orchestrates the web scraping process."""
-        logger.info(f"Starting scraping for query: {search_query}")
-        yandex_link, _, is_captcha = self.search_google(search_query)
+        logger.info(f"Starting scraping for query: {search_query}, product_id: {product_id}")
+        yandex_link, yandex_name, is_captcha = self.search_google(search_query)
 
         if is_captcha:
-            logger.warning("Stopping due to captcha on Google.")
+            logger.warning(f"Stopping due to captcha on Google for product_id: {product_id}.")
+            self.postgres_connector.update_search_status(product_id, searched=-1, scraped=-1)  # Mark as failed due to captcha
             return
 
         if yandex_link:
-            logger.info(f"Found Yandex link: {yandex_link}")
+            logger.info(f"Found Yandex link: {yandex_link} for product_id: {product_id}")
             product_details, reviews, scrape_error = self.scrape_page_playwright(yandex_link)
 
             if scrape_error:
-                logger.error(f"Failed to scrape data from {yandex_link}")
+                logger.error(f"Failed to scrape data from {yandex_link} for product_id: {product_id}")
+                self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but failed scraping
                 return
 
             if product_details:
                 self.data_storage.save_product_data(product_details, reviews or [])
-                logger.info("Scraping and saving completed.")
+                self.postgres_connector.update_search_status(product_id, searched=1, scraped=1, yandex_link=yandex_link, yandex_name=yandex_name) # Mark as success
+                logger.info(f"Scraping and saving completed for product_id: {product_id}.")
             else:
-                logger.warning(f"No product details found on {yandex_link}")
+                logger.warning(f"No product details found on {yandex_link} for product_id: {product_id}")
+                self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but no details
         else:
-            logger.warning(f"No relevant Yandex link found for query: {search_query}")
+            logger.warning(f"No relevant Yandex link found for query: {search_query}, product_id: {product_id}")
+            self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but no link
 
-if __name__ == '__main__':
-    search_query = "samsung galaxy a55"  # Replace with your desired search query
+def main():
     scraper = WebScraper(
         executable_path=executable_path,
         headless=IS_HEADLESS,
         browser_select=BROWSER_SELECT,
-        db_name='washing_machine'  # Specify your MongoDB database name
+        db_name='scraped_data'  # Specify your MongoDB database name
     )
-    scraper.run_scraping(search_query)
+    postgres = PostgresConnector()
+    unsearched_products = postgres.get_unsearched_products()
+
+    for index, row in unsearched_products.iterrows():
+        product_id = row['id']
+        clean_search_query = row['clean_search_query']
+        scraper.run_scraping(search_query=clean_search_query, product_id=product_id)
+
+if __name__ == '__main__':
+    main()
