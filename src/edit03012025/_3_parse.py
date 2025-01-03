@@ -140,11 +140,16 @@ class PostgresConnector:
         return df
 
     def update_search_status(self, product_id: int, searched: int, scraped: int, yandex_link: str = None, yandex_name: str = None):
+        """
+        Updates the search status of a specific product in the PostgreSQL database.
+        Only the row corresponding to the provided product_id will be updated.
+        Other rows in the table will remain unaffected.
+        """
         logger.info(f"Updating search status for product_id: {product_id} to searched={searched}, scraped={scraped}")
         query = text(
             f"UPDATE {PG_SCHEMA}.{PG_TABLE} "
             f"SET searched = :searched, scraped = :scraped, product_details_yandex_link = :yandex_link, product_yandex_name = :yandex_name "
-            f"WHERE id = :product_id"
+            f"WHERE id = :product_id"  # This WHERE clause ensures only the specified product is updated
         )
         with self.engine.connect() as connection:
             connection.execute(
@@ -162,8 +167,8 @@ class WebScraper:
         self.browser_select = browser_select
         self.data_storage = MongoDataStorage(
             db_name=db_name,
-            product_collection='product_details',
-            reviews_collection='product_reviews'
+            product_collection='new_product_details',
+            reviews_collection='new_product_reviews'
         )
         self.postgres_connector = PostgresConnector()
 
