@@ -132,7 +132,7 @@ class PostgresConnector:
 
     def get_unsearched_products(self) -> pd.DataFrame:
         logger.info("Fetching unsearched products from PostgreSQL.")
-        query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched = -1")
+        query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched IS NULL")
         with self.engine.connect() as connection:
             result = connection.execute(query)
             df = pd.DataFrame(result.fetchall(), columns=result.keys())
@@ -191,7 +191,8 @@ class WebScraper:
                 logger.info(f"Navigating to Google search URL: {search_url}")
                 response = page.goto(search_url, wait_until='load')
 
-                if 'captcha' in response.url:
+                is_captcha = any('captcha' in frame.url for frame in page.frames)
+                if is_captcha:
                     logger.warning("Captcha detected during Google search.")
                     return None, None, True
 
