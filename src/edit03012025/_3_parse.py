@@ -370,6 +370,7 @@ class WebScraper:
     def _parse_product(self, mdata: List[Dict]) -> Dict | None:
         """Parses product details from microdata."""
         logger.info("Parsing product details from microdata.")
+        logger.debug(f"Microdata: {mdata}")
         for el in mdata:
             if el.get('type') == 'https://schema.org/Product':
                 properties = el.get('properties', {})
@@ -394,6 +395,7 @@ class WebScraper:
     def _parse_reviews(self, mdata: List[Dict]) -> List[Dict] | None:
         """Parses reviews from microdata."""
         logger.info("Parsing reviews from microdata.")
+        logger.debug(f"Microdata: {mdata}")
         for el in mdata:
             if el.get('type') == 'https://schema.org/Product':
                 reviews_data = []
