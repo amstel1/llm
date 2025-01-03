@@ -132,7 +132,7 @@ class PostgresConnector:
 
     def get_unsearched_products(self) -> pd.DataFrame:
         logger.info("Fetching unsearched products from PostgreSQL.")
-        query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched IS NULL")
+        query = text(f"SELECT id, clean_search_query FROM {PG_SCHEMA}.{PG_TABLE} WHERE searched = -1")
         with self.engine.connect() as connection:
             result = connection.execute(query)
             df = pd.DataFrame(result.fetchall(), columns=result.keys())
