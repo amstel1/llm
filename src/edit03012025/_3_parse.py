@@ -1,32 +1,91 @@
 import asyncio
-from typing import Dict, List, Tuple, Any
+from typing import Dict, List, Tuple, Any, Literal
 from loguru import logger
 from undetected_playwright.sync_api import sync_playwright
 from playwright_stealth import stealth_sync
 from bs4 import BeautifulSoup
 import extruct
+import pymongo
 
 # Assuming these configurations are needed and defined outside this scope
 executable_path = '/home/amstel/.cache/ms-playwright/chromium-1112/chrome-linux/chrome'
 IS_HEADLESS = False
 BROWSER_SELECT = 'chromium'
 
-class DataStorage:
-    """Placeholder for saving data to a database."""
+MongoOperationType = Literal['write', 'read']
+MongoRole = Literal['reader', 'writer']
+
+CONFIG = {
+    'host': 'localhost',
+    'port': 27017,
+}
+
+CREDENTIALS = {
+    'reader': {'username': 'reader', 'password': 'reader'},
+    'writer': {'username': 'writer', 'password': 'writer'},
+}
+
+class MongoConnector:
+    def __init__(self, operation: MongoOperationType, db_name: str, collection_name: str):
+        self.operation = operation
+        self.db_name = db_name
+        self.collection_name = collection_name
+        self.client = None
+        self.db = None
+        self.collection = None
+        self._authenticate()
+
+    def _authenticate(self):
+        role = 'reader' if self.operation == 'read' else 'writer'
+        username = CREDENTIALS.get(role).get('username')
+        password = CREDENTIALS.get(role).get('password')
+        self.client = pymongo.MongoClient(
+            f"mongodb://{username}:{password}@{CONFIG.get('host')}:{CONFIG.get('port')}/"
+        )
+        self.db = self.client[self.db_name]
+        self.collection = self.db[self.collection_name]
+
+    def write_one(self, document: Dict):
+        try:
+            result = self.collection.insert_one(document)
+            return result.inserted_id
+        except Exception as e:
+            logger.error(f"Error writing to MongoDB: {e}")
+            return None
+
+class MongoDataStorage:
+    def __init__(self, db_name: str, product_collection: str, reviews_collection: str):
+        self.db_name = db_name
+        self.product_collection = product_collection
+        self.reviews_collection = reviews_collection
+
     def save_product_data(self, product_details: Dict, reviews: List[Dict]):
-        logger.info("Saving product details...")
-        logger.info(product_details)
-        logger.info("Saving reviews...")
-        logger.info(reviews)
-        # In a real implementation, this would interact with a database like MongoDB
-        pass
+        if product_details:
+            product_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.product_collection)
+            product_id = product_connector.write_one(product_details)
+            if product_id and reviews:
+                for review in reviews:
+                    review['product_id'] = product_id  # Link review to product
+                reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
+                for review in reviews:
+                    reviews_connector.write_one(review)
+            elif product_id:
+                logger.info(f"Product saved with ID: {product_id}, no reviews to save.")
+            else:
+                logger.warning("Failed to save product details.")
+        else:
+            logger.warning("No product details to save.")
 
 class WebScraper:
-    def __init__(self, executable_path: str, headless: bool, browser_select: str):
+    def __init__(self, executable_path: str, headless: bool, browser_select: str, db_name: str):
         self.executable_path = executable_path
         self.is_headless = headless
         self.browser_select = browser_select
-        self.data_storage = DataStorage()
+        self.data_storage = MongoDataStorage(
+            db_name=db_name,
+            product_collection='new_product_details',
+            reviews_collection='new_product_reviews'
+        )
 
     def search_google(self, user_query: str) -> Tuple[str | None, str | None, bool]:
         """Performs a Google search and returns the best matching link."""
@@ -205,6 +264,7 @@ if __name__ == '__main__':
     scraper = WebScraper(
         executable_path=executable_path,
         headless=IS_HEADLESS,
-        browser_select=BROWSER_SELECT
+        browser_select=BROWSER_SELECT,
+        db_name='washing_machine'  # Specify your MongoDB database name
     )
     scraper.run_scraping(search_query)
