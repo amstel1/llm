@@ -1,0 +1,2 @@
+EMBEDDING_MODEL_NAME = 'BAAI/bge-m3'
+ELASTIC_HOST = "http://localhost:9200"

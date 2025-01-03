@@ -1,14 +1,14 @@
-MODEL_NAME = 'qwen-coder'
-assert MODEL_NAME in ('llama', 'gemma', 'chatml', 'qwen', 'qwen-coder')
+MODEL_NAME = 'qwen'
+assert MODEL_NAME in ('llama', 'gemma', 'chatml', 'qwen', 'qwen-coder', 'tlite')
 import json
 from fastapi import FastAPI
 from pydantic import BaseModel
 from typing import Any, List, Dict, Iterator
 import uvicorn
-from langchain_community.llms import Ollama, LlamaCpp
-from langchain.prompts import PromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
+# from langchain_community.llms import Ollama, LlamaCpp
+# from langchain.prompts import PromptTemplate
+# from langchain_core.output_parsers import StrOutputParser
+# from langchain_core.runnables import RunnablePassthrough
 from loguru import logger
 
 import sys
@@ -178,11 +178,28 @@ elif 'qwen' in MODEL_NAME.lower() and 'coder' not in MODEL_NAME.lower():
             flash_attn=True,
         )
         global eot_list
+        eot_list = ['<|im_end|>']
+elif 'tlite' in MODEL_NAME.lower():
+    @app.on_event("startup")
+    async def load_llm():
+        global llm
+        llm = Llama(
+            model_path='/home/amstel/llm/models/tinkoff/oleg/t-lite-it-1.0-q4_k_m.gguf',
+            n_gpu_layers=28,
+            max_tokens=-1,
+            n_batch=512,
+            n_ctx=8192,
+            f16_kv=True,
+            verbose=True,
+            temperature=0.0,
+            flash_attn=True,
+        )
+        global eot_list
         eot_list = ['<im_end>']
 
         @app.get("/")
         async def hello() -> dict[str, str]:
-            return {"model_name": "qwen"}
+            return {"model_name": "tlite"}
 elif 'qwen' in MODEL_NAME.lower() and 'coder' in MODEL_NAME.lower():
     @app.on_event("startup")
     async def load_llm():
@@ -199,7 +216,7 @@ elif 'qwen' in MODEL_NAME.lower() and 'coder' in MODEL_NAME.lower():
             flash_attn=True,
         )
         global eot_list
-        eot_list = ['<im_end>']
+        eot_list = ['<|im_end|>']
 
         @app.get("/")
         async def hello() -> dict[str, str]:
@@ -225,7 +242,7 @@ async def generate_from_history(input_data: LLMEndpointInput) -> Dict[str, Any]:
     if 'llama' in MODEL_NAME: prompt_template = Llama3PromptTemplate
     if 'gemma' in MODEL_NAME: prompt_template = Gemma2PromptTemplate
     if 'chatml' in MODEL_NAME: prompt_template = ChatMLPromptTemplate
-    if 'qwen' in MODEL_NAME: prompt_template = Qwen25PromptTemplate
+    if 'qwen' in MODEL_NAME or 'tlite' in MODEL_NAME: prompt_template = Qwen25PromptTemplate
     # qwen25
     prompt_str = prompt_template().create_prompt_from_history(
         system_prompt_clean=system_prompt,
@@ -274,7 +291,7 @@ async def generate_from_query(input_data: LLMEndpointInput) -> Dict[str, Any]:
     if 'llama' in MODEL_NAME: prompt_template = Llama3PromptTemplate
     if 'gemma' in MODEL_NAME: prompt_template = Gemma2PromptTemplate
     if 'chatml' in MODEL_NAME: prompt_template = ChatMLPromptTemplate
-    if 'qwen' in MODEL_NAME: prompt_template = Qwen25PromptTemplate
+    if 'qwen' in MODEL_NAME or 'tlite' in MODEL_NAME: prompt_template = Qwen25PromptTemplate
     prompt_str = prompt_template().create_prompt_from_user_query(
         system_prompt_clean=system_prompt,
         user_query=user_prompt,

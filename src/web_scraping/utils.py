@@ -423,7 +423,7 @@ class ReviewSpider(CrawlSpider):
     def start_requests(self):
         if not self.urls:
             self.urls = [
-                'https://reviews.yandex.ru/product/samsung-galaxy-a55--341777076',
+                # 'https://reviews.yandex.ru/product/samsung-galaxy-a55--341777076',
             ]
         for url in self.urls:
             yield scrapy.Request(url=url, callback=self.parse, meta={'original_url': url})  # , cb_kwargs={'original_url': url}

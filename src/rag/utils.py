@@ -285,7 +285,7 @@ class ExtendedMilvusCollectionHybridSearchRetriever(BaseRetriever):
             logger.debug(f'embedding before elbow: {scores}')
             argmin = scores.diff().argmin()
             logger.debug(f'embedding argmin, remain: {argmin} out of {len(scores)}')
-            if scores.diff().min() <= -0.05:
+            if scores.diff().min() <= -0.05 and argmin >= 3:
                 # enough of a gap to use elbow
                 documents = documents[:argmin]
                 logger.debug('embedding, the gap is enough to apply elbow')

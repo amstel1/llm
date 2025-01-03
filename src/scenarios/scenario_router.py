@@ -92,7 +92,6 @@ just_chatting: разговор на любые темы, которые НЕ о
                 grammar_path=grammar_path,
                 stop=stop,
             )
-        logger.debug(f'2606 - router - {generation_result}')
         selected_route_dict = JsonOutputParser().parse(generation_result)
         selected_route = selected_route_dict.get('route')
         logger.warning(selected_route)
@@ -100,7 +99,6 @@ just_chatting: разговор на любые темы, которые НЕ о
             assert len(selected_route) == 1
             selected_route_str = selected_route[0]  # 'just_chatting' / 'shopping_assistant_washing_machine'
         elif isinstance(selected_route, str):
-            # the only way since 26/06/2024
             selected_route_str = selected_route
         return selected_route_str
 

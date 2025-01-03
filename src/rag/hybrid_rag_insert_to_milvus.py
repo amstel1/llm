@@ -245,8 +245,8 @@ if __name__ == '__main__':
 
     w = FewShotQAWrite(schema_names=[
         # 'tv',
-        'mobile',
+        # 'mobile',
         # 'fridge',
-        # 'washing_machine',
+        'washing_machine',
     ])
     w.write(data=None)

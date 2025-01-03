@@ -324,8 +324,8 @@ class ReviewsProductDetailsDo(Do):
 
 if __name__ == '__main__':
     # config part
-    SCHEMA_NAME = 'mobile'
-    PRODUCT_TYPE_NAME = 'Мобильный телефон'  # Стиральная машина, Холодильник, Телевизор, 'Мобильный телефон'
+    SCHEMA_NAME = 'washing_machine'
+    PRODUCT_TYPE_NAME = 'Стиральная машина'  # Стиральная машина, Холодильник, Телевизор, 'Мобильный телефон'
 
     # step 1. ItemList from sites to Postgres. Not: all three for each new product
 
@@ -342,20 +342,20 @@ if __name__ == '__main__':
     # step 2. Read: ItemList from Postgres, Do: Scrapy ProductDetails, Write: to Postgres
 
     # logger.warning('Start - Job 2')
-    ItemDetails_2_Postgres = Job(
-        reader=ItemDetailsRead(
-            step1__table=f'{SCHEMA_NAME}.product_item_list',
-            step1__where="product_url ilike '%%shop.by%%'",
-            step1_urls_attribute='product_url'
-        ),
-        processor=ItemDetailsDo(product_type_name=PRODUCT_TYPE_NAME),
-        writer=PostgresDataFrameWrite(
-            schema_name=SCHEMA_NAME,
-            table_name=f'item_details_{SCHEMA_NAME}',
-            insert_unique=True,
-            if_exists='replace'),
-    )
-    ItemDetails_2_Postgres.run()
+    # ItemDetails_2_Postgres = Job(
+    #     reader=ItemDetailsRead(
+    #         step1__table=f'{SCHEMA_NAME}.product_item_list',
+    #         step1__where="product_url ilike '%%shop.by%%'",
+    #         step1_urls_attribute='product_url'
+    #     ),
+    #     processor=ItemDetailsDo(product_type_name=PRODUCT_TYPE_NAME),
+    #     writer=PostgresDataFrameWrite(
+    #         schema_name=SCHEMA_NAME,
+    #         table_name=f'item_details_{SCHEMA_NAME}',
+    #         insert_unique=True,
+    #         if_exists='replace'),
+    # )
+    # ItemDetails_2_Postgres.run()
     # logger.warning('End - Job 2')
 
 
@@ -428,21 +428,23 @@ if __name__ == '__main__':
 
     # step 2.6 - populate with google search -- good
 
-    # populate_queue_table = Job(
-    #     reader=ReadChain(
-    #         readers=[
-    #             PostgresDataFrameRead(table=f'{SCHEMA_NAME}.new_search_queue', where=f""" searched = 0 /*and clean_search_query ilike '%%xiaomi%%'*/ and search_query in (select name from {SCHEMA_NAME}.item_details_{SCHEMA_NAME} where COALESCE(CAST (offer_count AS FLOAT),0) > 5 ) limit 10000 """), # /*and (search_query ILIKE '%%LG%%' OR search_query ILIKE '%%SAMSUNG%%' OR search_query ILIKE '%%ELECTROLUX%%' OR search_query ILIKE '%%INDESIT%%'))*/
-    #             SearchRead()  # output: Dict[user_query, tuple(fridge.search_queue attributes)]
-    #         ]),
-    #     processor=SearchDo(),
-    #     writer=PostgresDataFrameUpdate(
-    #         schema_name=SCHEMA_NAME,
-    #         table_name='new_search_queue',
-    #         where_postgres_attribute='search_query',  # must be unique, dirty search field
-    #         where_dataframe_column_name='search_query',
-    #     )
-    # )
-    # populate_queue_table.run()
+    populate_queue_table = Job(
+        reader=ReadChain(
+            readers=[
+                PostgresDataFrameRead(table=f'{SCHEMA_NAME}.new_search_queue',
+                                      # where=f""" searched = 0 /*and clean_search_query ilike '%%xiaomi%%'*/ and search_query in (select name from {SCHEMA_NAME}.item_details_{SCHEMA_NAME} where COALESCE(CAST (offer_count AS FLOAT),0) > 5 ) limit 10000 """
+                                      ), # /*and (search_query ILIKE '%%LG%%' OR search_query ILIKE '%%SAMSUNG%%' OR search_query ILIKE '%%ELECTROLUX%%' OR search_query ILIKE '%%INDESIT%%'))*/
+                SearchRead()  # output: Dict[user_query, tuple(fridge.search_queue attributes)]
+            ]),
+        processor=SearchDo(),
+        writer=PostgresDataFrameUpdate(
+            schema_name=SCHEMA_NAME,
+            table_name='new_search_queue',
+            where_postgres_attribute='search_query',  # must be unique, dirty search field
+            where_dataframe_column_name='search_query',
+        )
+    )
+    populate_queue_table.run()
 
 
     # step 2.6.5 - correct search queue - delete
@@ -459,24 +461,25 @@ if __name__ == '__main__':
     # correct_queue.run()
 
     # step 2.6.6 - good - parse yandex 09 11 2024
-    # parse_yandex_scrapy = Job(
-    #     reader=ReadChainSearchParsePart2(readers=[PostgresDataFrameRead(f'{SCHEMA_NAME}.new_search_queue', where='searched = 1 and scraped = 0'), ParseRead()]),
-    #     processor=DoChainGlobal(processors=[
-    #         SetSearchQueueProcessedDo(),
-    #         YandexMarketDo()
-    #     ]),
-    #     writer=WriteChain(writers=[
-    #         PostgresDataFrameWrite(
-    #             schema_name=SCHEMA_NAME,
-    #             table_name='new_search_queue',
-    #             insert_unique=True,  #
-    #             index_column='clean_search_query',  # column to check uniqueness against,
-    #             if_exists = 'replace',  # what to do
-    #         ),
-    #         MongoWrite(operation='write', db_name=SCHEMA_NAME, collection_name='details_reviews'),
-    #     ])
-    # )
-    # parse_yandex_scrapy.run()
+    parse_yandex_scrapy = Job(
+        reader=ReadChainSearchParsePart2(readers=[PostgresDataFrameRead(f'{SCHEMA_NAME}.new_search_queue', ), ParseRead()]),
+        processor=DoChainGlobal(processors=[
+            SetSearchQueueProcessedDo(),
+            YandexMarketDo()
+        ]),
+        writer=WriteChain(writers=[
+            PostgresDataFrameWrite(
+                schema_name=SCHEMA_NAME,
+                table_name='new_search_queue',
+                insert_unique=True,  #
+                index_column='clean_search_query',  # column to check uniqueness against,
+                if_exists = 'replace',  # what to do
+            ),
+            MongoWrite(operation='write', db_name=SCHEMA_NAME, collection_name='details_reviews'),
+            MongoWrite(operation='write', db_name=SCHEMA_NAME, collection_name='product_reviews_new'),
+        ])
+    )
+    parse_yandex_scrapy.run()
     # #
     #         # step 2.7 - delete
     # parse_yandex = Job(

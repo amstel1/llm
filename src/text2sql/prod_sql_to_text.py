@@ -316,8 +316,8 @@ class SqlToText:
         ###################################### end
 
 
-        system_prompt = 'You are a top class business analyst that specializes in translating natural language queries into SQL. Perform the task you are assigned to to the best of your ability. You can use the attributes provided in the table description only.'
-        user_prompt_pt1 = '\nGiven a Q, create a valid SQL to run. Access only the attributes present in the table definition.\n\n'
+        system_prompt = 'You are a top class business analyst that specializes in translating natural language queries into SQL. Perform the task you are assigned to to the best of your ability. You can use the attributes provided in the table description only. The resulting SQL query must be syntactically valid.'
+        user_prompt_pt1 = '\nGiven a Q, create a valid SQL to run. Access only the attributes present in the table definition. Make sure the generated SQL query uses the correct data types.\n\n'
         user_prompt_pt2 = table_description
         user_prompt_pt3 = few_shots
         user_prompt_pt4 = f"\n\nUser query:\nQ: {user_query.strip()}\nSQL:"

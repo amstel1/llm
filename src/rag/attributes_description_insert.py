@@ -23,7 +23,7 @@ class DescriptionMaker:
         assert schema_name in ('washing_machine', 'fridge', 'mobile', 'tv', )
         name_2_attribute = attribute_mappings.name_2_attribute
         self.attribute_mapping = name_2_attribute[schema_name]  # key (rus), value (eng)
-        self.attribute_mapping.update({"цена":"min_price", "name":"название товара"})
+        self.attribute_mapping.update({"цена": "min_price", "name": "название товара"})
         self.postgres_reader = PostgresDataFrameRead(table=f'{schema_name}.{schema_name}')
 
     def make(self):
@@ -57,10 +57,10 @@ if __name__ == '__main__':
         FieldSchema(name="attribute_type", dtype=DataType.VARCHAR, max_length=4),  # may only be real / text1
     ]
     for db_name in (
-            # 'fridge',
-            # 'tv',
+            'fridge',
+            'tv',
             'mobile',
-            # 'washing_machine',
+            'washing_machine',
     ):
 
         # milvus insert

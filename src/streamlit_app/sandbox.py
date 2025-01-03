@@ -119,9 +119,9 @@ def create_grid(products: list, necessary_product_attributes_list: list = []):
     with st.container():
         grid_container = st.container()
         for i in range(4):
-            cols = st.columns(5)
+            cols = st.columns(3)
             with grid_container:
-                for j, product in enumerate(products[i*5:(i+1)*5]):
+                for j, product in enumerate(products[i*3:(i+1)*3]):
                     with cols[j]:
                         item_display.display_item(old_item=product, upper=False)
                         # st.image(product["product_image_url"], width=100)
@@ -158,113 +158,115 @@ if __name__ == '__main__':
             with st.container():
                 toggle_column, toggle_text_column = st.columns([0.2, 0.25])
                 with toggle_column:
-                    update_current_sql = st.toggle("To do: Уточнять предыдущий запрос", value=False, )
+                    # update_current_sql = st.toggle("To do: Уточнять предыдущий запрос", value=False, )
+                    update_current_sql = False
                     st.session_state.context['update_current_sql'] = update_current_sql
                 with toggle_text_column:
                     pass
 
             # instruction
             st.title("Подборщик товаров")
-            with st.expander(label="Инструкция"):
-                st.write("Здесь вы можете подобрать мобильный телефон, телевизор, холодильник, стиральную машину. Данные с shop.by, onliner.by, 21vek.by.")
-
+            # with st.expander(label="Инструкция"):
+            #     st.write("Здесь вы можете подобрать мобильный телефон, телевизор, холодильник, стиральную машину. Данные с shop.by, onliner.by, 21vek.by.")
+            st.caption("Помощник знает лучшие цены и характеристики четырех видов товаров (мобильный телефон, телевизор, холодильник, стиральную машину). Для подбора нужного вам товара, напишите помощнику, что хотите найти. Если вам важные какие-либо характеристики товара (цена, рейтинг и т.д.), также укажите их в своем запросе.")
             # sorting
             with st.container():
-                sort_criterion = st.radio("sort_criterion", ["Сначала дороже", "Сначала дешевле", "По отзывам", "По популярности"], horizontal=True, label_visibility='hidden')
-
+                sort_criterion = st.radio("sort_criterion",
+                                          ["Сначала дороже", "Сначала дешевле", "По отзывам", "По популярности"],
+                                          horizontal=True, label_visibility='hidden')
             ### components ##########
 
-    if prompt := st.chat_input("Enter your question here"):
-        prompt = prompt.strip().lower()
-        st.session_state['sql_items'] = None
-        st.session_state['data'] = None
+            if prompt := st.chat_input("Введите свой запрос для поиска товара здесь"):
+                prompt = prompt.strip().lower()
+                st.session_state['sql_items'] = None
+                st.session_state['data'] = None
 
-        _, aux_column, _ = st.columns([1, 1.5, 1])
-        with aux_column:
-            st.chat_message("user").markdown(prompt)
-        st.session_state.chat_history.append({"role": "user", "content": prompt})
+                _, aux_column, _ = st.columns([1, 1.5, 1])
+                # with aux_column:
+                st.chat_message("user").markdown(prompt)
+                st.session_state.chat_history.append({"role": "user", "content": prompt})
 
-        if prompt:
-            non_html_chat_history = ChatHistory.truncate_exclude_last(chat_history=st.session_state.chat_history, n=CHAT_HISTORY_SIZE)
-            if ((not 'scenario_name' in st.session_state.context) or
-                    (st.session_state.context.get('scenario_name') == 'just_chatting') or
-                    (st.session_state.context.get('scenario_name') == 'reroute') or
-                    (st.session_state.context.get('current_state') == 'exit')):
-                # logger.critical(f'context before scenario_router.route(): {st.session_state.context}')
-                # execute once per scenario_name / scenraio_object
-                # logger.critical(
-                #     'We must see this only either at the specific scenario start (once) OR after every message in just_chatting')
-                # logger.warning(f'prompt: {prompt}')
-                # logger.warning(f'non_html_chat_history: {non_html_chat_history}')
-                # logger.warning(f'st.session_state.chat_history -- {st.session_state.chat_history}')
-                selected_route_str = scenario_router.route(
-                    user_query=prompt,
-                    chat_history=non_html_chat_history,
-                    stop=['<|eot_id|>'],
-                    grammar_path='/home/amstel/llm/src/grammars/scenario_router.gbnf'
+                if prompt:
+                    non_html_chat_history = ChatHistory.truncate_exclude_last(chat_history=st.session_state.chat_history, n=CHAT_HISTORY_SIZE)
+                    if ((not 'scenario_name' in st.session_state.context) or
+                            (st.session_state.context.get('scenario_name') == 'just_chatting') or
+                            (st.session_state.context.get('scenario_name') == 'reroute') or
+                            (st.session_state.context.get('current_state') == 'exit')):
+                        # logger.critical(f'context before scenario_router.route(): {st.session_state.context}')
+                        # execute once per scenario_name / scenraio_object
+                        # logger.critical(
+                        #     'We must see this only either at the specific scenario start (once) OR after every message in just_chatting')
+                        # logger.warning(f'prompt: {prompt}')
+                        # logger.warning(f'non_html_chat_history: {non_html_chat_history}')
+                        # logger.warning(f'st.session_state.chat_history -- {st.session_state.chat_history}')
+                        selected_route_str = scenario_router.route(
+                            user_query=prompt,
+                            chat_history=non_html_chat_history,
+                            stop=['<|eot_id|>'],
+                            grammar_path='/home/amstel/llm/src/grammars/scenario_router.gbnf'
+                        )
+                        st.session_state.context['scenario_name'] = selected_route_str
+                        # logger.critical(f'context after scenario_router.route(): {st.session_state.context}')
+                    if st.session_state.context['scenario_name'].startswith('shopping_assistant_'):
+                        # initial
+                        st.session_state.scenario_object = ShoppingAssistantScenario(
+                            scenario_name=st.session_state.context['scenario_name'])
+                        st.session_state.context['current_step'] = 'verify'
+                        if 'sql_query' in st.session_state.context: st.session_state.context.pop('sql_query')
+                    elif st.session_state.context['scenario_name'] == 'just_chatting':
+                        st.session_state.scenario_object = JustChattingScenario()  # stateless (no current_step) by design
+                        # if just_chatting, conversation template follows user-assistant temalate in turns, separated by technical tags
+                        non_html_chat_history = ChatHistory.truncate_include_last(chat_history=st.session_state.chat_history,
+                                                                                  n=CHAT_HISTORY_SIZE)
+                    # logger.debug(f'user_query -- {prompt}')
+                    # logger.debug(f'chat_history-- {non_html_chat_history}')
+                    # logger.debug(f'context-- {st.session_state.context}')
+                    # universal scenario logic
+                    data, context = st.session_state.scenario_object.handle(user_query=prompt,
+                                                                            chat_history=non_html_chat_history,
+                                                                            context=st.session_state.context)
+                    logger.critical(f'22112024 does this have sql_query? - it must: {context}')
+                    st.session_state['data'] = data
+                    st.session_state.context = context
+                    assert 'scenario_name' in st.session_state.context
+                    if st.session_state.context.get('current_step') in ('sql', 'exit') and 'sql_items' in st.session_state:
+                        st.session_state.pop('sql_items')
+                    # logger.critical(f'context after scenario_object.handle(): {st.session_state.context}')
+
+            # Render LLM output or stored data
+            if isinstance(st.session_state['data'], str):
+                data = st.session_state['data']
+                response_text = data
+                st.session_state.chat_history.append({"role": "assistant", "content": response_text})
+                with aux_column:
+                    with st.chat_message("assistant"):
+                        st.markdown(response_text)
+
+            elif (isinstance(st.session_state['data'], pd.DataFrame) and st.session_state['data'].shape[0] > 0) or (st.session_state.get('sql_items')):
+                data = st.session_state['data']
+                necessary_product_attributes_list = extract_where_attributes(
+                    sql_query=st.session_state.context.get('sql_query'))
+                logger.error(f'sandbox 2211 - necessary_product_attributes_list - {necessary_product_attributes_list}')
+                assert st.session_state.context['sql_schema']  # must always exist
+                data_server = DataServer(schema_name=st.session_state.context['sql_schema'])  # must pass this from scenario
+                assert 'name' in data.columns
+                if 'sql_items' not in st.session_state:
+                    # sql_items must be updated every time sql is executed!
+                    items = data_server.collect_data(data['name'])
+                    st.session_state['sql_items'] = items
+                    st.session_state.chat_history.append({"role": "html", "items": items})
+                items = st.session_state['sql_items']
+
+                # here we recreate display grid
+                render_df(
+                    items,
+                    necessary_product_attributes_list=necessary_product_attributes_list,
+                    sort_criterion=sort_criterion
                 )
-                st.session_state.context['scenario_name'] = selected_route_str
-                # logger.critical(f'context after scenario_router.route(): {st.session_state.context}')
-            if st.session_state.context['scenario_name'].startswith('shopping_assistant_'):
-                # initial
-                st.session_state.scenario_object = ShoppingAssistantScenario(
-                    scenario_name=st.session_state.context['scenario_name'])
-                st.session_state.context['current_step'] = 'verify'
-                if 'sql_query' in st.session_state.context: st.session_state.context.pop('sql_query')
-            elif st.session_state.context['scenario_name'] == 'just_chatting':
-                st.session_state.scenario_object = JustChattingScenario()  # stateless (no current_step) by design
-                # if just_chatting, conversation template follows user-assistant temalate in turns, separated by technical tags
-                non_html_chat_history = ChatHistory.truncate_include_last(chat_history=st.session_state.chat_history,
-                                                                          n=CHAT_HISTORY_SIZE)
-            # logger.debug(f'user_query -- {prompt}')
-            # logger.debug(f'chat_history-- {non_html_chat_history}')
-            # logger.debug(f'context-- {st.session_state.context}')
-            # universal scenario logic
-            data, context = st.session_state.scenario_object.handle(user_query=prompt,
-                                                                    chat_history=non_html_chat_history,
-                                                                    context=st.session_state.context)
-            logger.critical(f'22112024 does this have sql_query? - it must: {context}')
-            st.session_state['data'] = data
-            st.session_state.context = context
-            assert 'scenario_name' in st.session_state.context
-            if st.session_state.context.get('current_step') in ('sql', 'exit') and 'sql_items' in st.session_state:
-                st.session_state.pop('sql_items')
-            # logger.critical(f'context after scenario_object.handle(): {st.session_state.context}')
-
-    # Render LLM output or stored data
-    if isinstance(st.session_state['data'], str):
-        data = st.session_state['data']
-        response_text = data
-        st.session_state.chat_history.append({"role": "assistant", "content": response_text})
-        with aux_column:
-            with st.chat_message("assistant"):
-                st.markdown(response_text)
-
-    elif (isinstance(st.session_state['data'], pd.DataFrame) and st.session_state['data'].shape[0] > 0) or (st.session_state.get('sql_items')):
-        data = st.session_state['data']
-        necessary_product_attributes_list = extract_where_attributes(
-            sql_query=st.session_state.context.get('sql_query'))
-        logger.error(f'sandbox 2211 - necessary_product_attributes_list - {necessary_product_attributes_list}')
-        assert st.session_state.context['sql_schema']  # must always exist
-        data_server = DataServer(schema_name=st.session_state.context['sql_schema'])  # must pass this from scenario
-        assert 'name' in data.columns
-        if 'sql_items' not in st.session_state:
-            # sql_items must be updated every time sql is executed!
-            items = data_server.collect_data(data['name'])
-            st.session_state['sql_items'] = items
-            st.session_state.chat_history.append({"role": "html", "items": items})
-        items = st.session_state['sql_items']
-
-        # here we recreate display grid
-        render_df(
-            items,
-            necessary_product_attributes_list=necessary_product_attributes_list,
-            sort_criterion=sort_criterion
-        )
-    elif isinstance(st.session_state['data'], pd.DataFrame) and data.shape[0] == 0:
-        data = st.session_state['data']
-        response_text = "Извините, но я ничего не нашел."
-        st.session_state.chat_history.append({"role": "assistant", "content": response_text})
-        with aux_column:
-            with st.chat_message("assistant"):
-                st.markdown(response_text)
+            elif isinstance(st.session_state['data'], pd.DataFrame) and data.shape[0] == 0:
+                data = st.session_state['data']
+                response_text = "Извините, но я ничего не нашел."
+                # здесь точно нельзя использовать append to chat history
+                with aux_column:
+                    with st.chat_message("assistant"):
+                        st.markdown(response_text)
