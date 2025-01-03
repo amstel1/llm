@@ -39,7 +39,6 @@ PG_SCHEMA = 'washing_machine'
 PG_TABLE = 'new_search_queue'
 
 class MongoConnector:
-    # ... (MongoConnector class as defined before)
     def __init__(self, operation: MongoOperationType, db_name: str, collection_name: str):
         self.operation = operation
         self.db_name = db_name
@@ -68,28 +67,46 @@ class MongoConnector:
             return None
 
 class MongoDataStorage:
-    # ... (MongoDataStorage class as defined before)
     def __init__(self, db_name: str, product_collection: str, reviews_collection: str):
         self.db_name = db_name
         self.product_collection = product_collection
         self.reviews_collection = reviews_collection
 
-    def save_product_data(self, product_details: Dict, reviews: List[Dict]):
+    def save_product_data(self, product_details: Dict | None, reviews: List[Dict] | None):
         if product_details:
             product_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.product_collection)
             product_id = product_connector.write_one(product_details)
-            if product_id and reviews:
-                for review in reviews:
-                    review['product_id'] = product_id  # Link review to product
-                reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
-                for review in reviews:
-                    reviews_connector.write_one(review)
-            elif product_id:
-                logger.info(f"Product saved with ID: {product_id}, no reviews to save.")
+            if product_id:
+                logger.info(f"Product details saved with ID: {product_id}.")
+                if reviews:
+                    reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
+                    for review in reviews:
+                        review['product_id'] = product_id  # Link review to product
+                        reviews_connector.write_one(review)
+                    logger.info(f"{len(reviews)} reviews saved for product ID: {product_id}.")
+                else:
+                    logger.info(f"No reviews to save for product ID: {product_id}.")
             else:
                 logger.warning("Failed to save product details.")
         else:
             logger.warning("No product details to save.")
+
+        if reviews and not product_details:
+            logger.warning("Reviews found but no product details. Saving reviews without linking to a product.")
+            reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
+            for review in reviews:
+                reviews_connector.write_one(review)
+            logger.info(f"{len(reviews)} reviews saved independently.")
+        elif reviews and product_details and not product_id:
+            logger.warning("Reviews found, but failed to save product details. Saving reviews without linking.")
+            reviews_connector = MongoConnector(operation='write', db_name=self.db_name, collection_name=self.reviews_collection)
+            for review in reviews:
+                reviews_connector.write_one(review)
+            logger.info(f"{len(reviews)} reviews saved independently due to product save failure.")
+        elif not reviews and product_details and not product_id:
+            logger.info("No reviews to save and failed to save product details.")
+        elif not reviews and not product_details:
+            logger.info("No product details or reviews to save.")
 
 class PostgresConnector:
     def __init__(self):
@@ -126,8 +143,8 @@ class WebScraper:
         self.browser_select = browser_select
         self.data_storage = MongoDataStorage(
             db_name=db_name,
-            product_collection='product_details',
-            reviews_collection='product_reviews'
+            product_collection='new_product_details',
+            reviews_collection='new_product_reviews'
         )
         self.postgres_connector = PostgresConnector()
 
@@ -198,8 +215,8 @@ class WebScraper:
                         best_score = score
                         best_link = article_href
                         best_text = article_text
-            except Exception:
-                pass  # Ignore errors during link parsing
+            except Exception as e:
+                logger.error(f"Error during parsing of {article_href}: {e}")
 
         logger.info(f"Best link found: {best_link}, with text: {best_text}")
         return best_link, best_text
@@ -243,6 +260,7 @@ class WebScraper:
             if el.get('type') == 'https://schema.org/Product':
                 properties = el.get('properties', {})
                 aggregate_rating = properties.get('aggregateRating', {}).get('properties', {})
+                logger.info(f"Found product: {properties}")
                 return {
                     'product_category': properties.get('category'),
                     'product_brand': properties.get('brand'),
@@ -275,6 +293,7 @@ class WebScraper:
                                 'review_rating_value': review_rating.get('ratingValue'),
                                 'review_best_rating': review_rating.get('bestRating'),
                             })
+                            logger.info(f"Found review: {reviews_data[-1]}")
                 return reviews_data
         return None
 
@@ -297,13 +316,9 @@ class WebScraper:
                 self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but failed scraping
                 return
 
-            if product_details:
-                self.data_storage.save_product_data(product_details, reviews or [])
-                self.postgres_connector.update_search_status(product_id, searched=1, scraped=1, yandex_link=yandex_link, yandex_name=yandex_name) # Mark as success
-                logger.info(f"Scraping and saving completed for product_id: {product_id}.")
-            else:
-                logger.warning(f"No product details found on {yandex_link} for product_id: {product_id}")
-                self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but no details
+            self.data_storage.save_product_data(product_details, reviews)
+            self.postgres_connector.update_search_status(product_id, searched=1, scraped=1, yandex_link=yandex_link, yandex_name=yandex_name) # Mark as success
+            logger.info(f"Scraping and saving completed for product_id: {product_id}.")
         else:
             logger.warning(f"No relevant Yandex link found for query: {search_query}, product_id: {product_id}")
             self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but no link
@@ -313,7 +328,7 @@ def main():
         executable_path=executable_path,
         headless=IS_HEADLESS,
         browser_select=BROWSER_SELECT,
-        db_name='scraped_data'  # Specify your MongoDB database name
+        db_name='washing_machine',  # Specify your MongoDB database name
     )
     postgres = PostgresConnector()
     unsearched_products = postgres.get_unsearched_products()
