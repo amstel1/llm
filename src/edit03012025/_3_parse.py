@@ -38,6 +38,10 @@ PG_DATABASE = 'scraperdb'
 PG_SCHEMA = 'washing_machine'
 PG_TABLE = 'new_search_queue'
 
+class CaptchaDetected(Exception):
+    """Custom exception raised when a captcha is detected."""
+    pass
+
 class MongoConnector:
     def __init__(self, operation: MongoOperationType, db_name: str, collection_name: str):
         logger.info(f"Creating MongoConnector for {operation} operation on {db_name}.{collection_name}")
@@ -349,7 +353,7 @@ class WebScraper:
         if is_captcha:
             logger.warning(f"Stopping due to captcha on Google for product_id: {product_id}.")
             self.postgres_connector.update_search_status(product_id, searched=-1, scraped=-1)  # Mark as failed due to captcha
-            return
+            raise CaptchaDetected(f"Captcha detected for product_id: {product_id}. Halting execution.")
 
         if yandex_link:
             logger.info(f"Found Yandex link: {yandex_link} for product_id: {product_id}")
@@ -379,12 +383,15 @@ def main():
     unsearched_products = postgres.get_unsearched_products()
 
     logger.info(f"Processing {len(unsearched_products)} unsearched products.")
-    for index, row in unsearched_products.iterrows():
-        product_id = row['id']
-        clean_search_query = row['clean_search_query']
-        logger.info(f"Starting scraping for product_id: {product_id} with query: {clean_search_query}")
-        scraper.run_scraping(search_query=clean_search_query, product_id=product_id)
-        logger.info(f"Finished scraping for product_id: {product_id}")
+    try:
+        for index, row in unsearched_products.iterrows():
+            product_id = row['id']
+            clean_search_query = row['clean_search_query']
+            logger.info(f"Starting scraping for product_id: {product_id} with query: {clean_search_query}")
+            scraper.run_scraping(search_query=clean_search_query, product_id=product_id)
+            logger.info(f"Finished scraping for product_id: {product_id}")
+    except CaptchaDetected as e:
+        logger.critical(f"Script execution stopped due to captcha: {e}")
     logger.info("Main scraping process finished.")
 
 if __name__ == '__main__':
