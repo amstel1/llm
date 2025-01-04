@@ -114,33 +114,12 @@ class MongoDataStorage:
                 product_id = product_connector.write_one(product_details)
                 if product_id:
                     logger.info(f"Product details saved with ID: {product_id}.")
-                    if reviews:
-                        logger.info(f"Found {len(reviews)} reviews, attempting to save.")
-                        for review in reviews:
-                            review['product_id'] = product_id  # Link review to product
-                            reviews_connector.write_one(review)
-                        logger.info(f"{len(reviews)} reviews saved for product ID: {product_id}.")
-                    else:
-                        logger.info(f"No reviews to save for product ID: {product_id}.")
-                else:
-                    logger.warning("Failed to save product details.")
-            else:
-                logger.warning("No product details to save.")
-
-            if reviews and not product_details:
-                logger.warning("Reviews found but no product details. Saving reviews without linking to a product.")
+            if reviews:
+                logger.info(f"Found {len(reviews)} reviews, attempting to save.")
                 for review in reviews:
-                    reviews_connector.write_one(review)
-                logger.info(f"{len(reviews)} reviews saved independently.")
-            elif reviews and product_details and not product_id:
-                logger.warning("Reviews found, but failed to save product details. Saving reviews without linking.")
-                for review in reviews:
-                    reviews_connector.write_one(review)
-                logger.info(f"{len(reviews)} reviews saved independently due to product save failure.")
-            elif not reviews and product_details and not product_id:
-                logger.info("No reviews to save and failed to save product details.")
-            elif not reviews and not product_details:
-                logger.info("No product details or reviews to save.")
+                    if review:
+                        reviews_connector.write_one(review)
+                        logger.info(f"{len(review)} reviews saved for product ID.")
         finally:
             product_connector.close()
             reviews_connector.close()
@@ -445,12 +424,8 @@ class WebScraper:
                 except Exception as e:
                     logger.warning(f"Failed to close browser: {e}")
 
-    import logging
-    from typing import List, Dict
 
-    # Configure logging
-    logging.basicConfig(level=logging.INFO)
-    logger = logging.getLogger(__name__)
+
 
     def _parse_reviews(self, mdata: List[Dict]) -> List[Dict] | None:
         """Parses reviews from microdata."""
@@ -464,9 +439,9 @@ class WebScraper:
                     for review in reviews:
                         if isinstance(review, dict):
                             review_item = {
-                                'reviewBody': review.get('reviewBody'),
-                                'positiveNotes': review.get('positiveNotes'),
-                                'negativeNotes': review.get('negativeNotes'),
+                                'reviewBody': review.get('reviewBody', ""),
+                                'positiveNotes': review.get('positiveNotes', {}).get('itemListElement', {}).get('name',''),
+                                'negativeNotes': review.get('negativeNotes', {}).get('itemListElement', {}).get('name',''),
                             }
                             reviews_data.append(review_item)
                     logger.info(f"Successfully parsed {len(reviews_data)} reviews.")
@@ -512,7 +487,8 @@ class WebScraper:
             product_details['id'] = product_id
             product_details['search_query'] = search_query
             product_details['url_path'] = yandex_link
-            reviews = [r.update({'id': product_id, 'search_query': search_query, 'url_path': yandex_link}) for r in reviews if r]
+            [r.update({'id': product_id, 'search_query': search_query, 'url_path': yandex_link}) for r in reviews if r]
+            print(reviews)
             if scrape_error:
                 logger.error(f"Failed to scrape data from {yandex_link} for product_id: {product_id}")
                 self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but failed scraping
@@ -542,15 +518,15 @@ def main(db_name='washing_machine'):
 
     logger.info(f"Processing {len(unsearched_products)} unsearched products.")
     try:
-        # for index, row in unsearched_products.iterrows():
-        #     product_id = row['id']
-        #     clean_search_query = row['clean_search_query']
-        #     logger.info(f"Starting scraping for product_id: {product_id} with query: {clean_search_query}")
-        #     scraper.run_scraping(search_query=clean_search_query, product_id=product_id)
-        #     logger.info(f"Finished scraping for product_id: {product_id}")
-        product_id = 1111111
-        clean_search_query = 'AEG LFR61944BE'
-        scraper.run_scraping(search_query=clean_search_query, product_id=product_id)  # debug this tomorrow
+        for index, row in unsearched_products.iterrows():
+            product_id = row['id']
+            clean_search_query = row['clean_search_query']
+            logger.info(f"Starting scraping for product_id: {product_id} with query: {clean_search_query}")
+            scraper.run_scraping(search_query=clean_search_query, product_id=product_id)
+            logger.info(f"Finished scraping for product_id: {product_id}")
+        # product_id = 1111111
+        # clean_search_query = 'AEG LFR61944BE'
+        # scraper.run_scraping(search_query=clean_search_query, product_id=product_id)  # debug this tomorrow
     except CaptchaDetected as e:
         logger.critical(f"Script execution stopped due to captcha: {e}")
     logger.info("Main scraping process finished.")
