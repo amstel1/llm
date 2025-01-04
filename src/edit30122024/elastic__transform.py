@@ -3,14 +3,15 @@ from elastic__utils import ElasticsearchManager
 from elastic__config import EMBEDDING_MODEL_NAME, ELASTIC_HOST
 
 if __name__ == '__main__':
-    user_query = "стиральная машина глубина до 43, загрузка от 6, с рейтингом от 4.8, производитель Korting"
+    # user_query = "стиральная машина глубина до 43, загрузка от 6, с рейтингом от 4.8, производитель Korting"
+    user_query = "SELECT * FROM washing_machine.washing_machine WHERE depth <= 43 AND load_capacity >= 6 AND rating >= 4.8 AND price >= 1500;"
     top_n = 3
 
     schema_name = "washing_machine"
     es_manager = ElasticsearchManager(es_host=ELASTIC_HOST)
     es_manager.load_embedding_model(model_name=EMBEDDING_MODEL_NAME)   # todo
-    collection_name = "postgres_table_attributes"
-    assert collection_name in ("postgres_table_attributes", "q_a_index")
+    collection_name = "a_q_index"
+    assert collection_name in ("postgres_table_attributes", "q_a_index", "a_q_index")
 
     if collection_name == "q_a_index":
         index_name = f"text_to_sql__{schema_name}_{collection_name}"
@@ -72,6 +73,51 @@ if __name__ == '__main__':
         #         answer_field: eng,
         #         "attribute_type": dtype,
         #     })
+    elif collection_name == "a_q_index":
+        index_name = f"sql_to_text__{schema_name}_{collection_name}"
+        question_field = "a"
+        answer_field = "q"
+        question_dense_vector_field = "a_dense_vector"
+        question_sparse_vector_field = "a_sparse_vector"
+
+        table_mapping = {
+            "properties": {
+                question_field: {"type": "text"},
+                question_dense_vector_field: {
+                    "type": "dense_vector",
+                    "dims": 1024,
+                    "index": True,
+                    "similarity": "cosine"
+                },
+                question_sparse_vector_field: {
+                    "type": "rank_features"
+                },
+                answer_field: {"type": "text"},
+            }
+        }
+    elif collection_name == "postgres_table_attributes_reverse":
+        index_name = f"sql_to_text__{schema_name}__{collection_name}"
+        question_field = "attribute_name_eng"
+        answer_field = "attribute_name_rus"
+        question_dense_vector_field = "attribute_name_eng_dense_vector"
+        question_sparse_vector_field = "attribute_name_eng_sparse_vector"
+
+        table_mapping = {
+            "properties": {
+                question_field: {"type": "text"},
+                question_dense_vector_field: {
+                    "type": "dense_vector",
+                    "dims": 1024,
+                    "index": True,
+                    "similarity": "cosine"
+                },
+                question_sparse_vector_field: {
+                    "type": "rank_features"
+                },
+                answer_field: {"type": "text"},
+                "attribute_type": {"type": "text"},  # additional for postgres_table_attributes
+            }
+        }
 
     raw_answers = es_manager.search_answers(
         index_name=index_name,

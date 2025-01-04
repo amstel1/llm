@@ -195,7 +195,8 @@ class WebScraper:
             reviews_collection='new_product_reviews'
         )
         self.postgres_connector = PostgresConnector()
-        self.user_agent_rotator = UserAgent(os=('windows', 'linux', 'macos'))
+        # self.user_agent_rotator = UserAgent(os=('windows', 'linux', 'macos'))
+        self.user_agent_rotator = UserAgent(os=( 'linux',))
 
     def _launch_browser(self, p):
         """Helper function to launch the browser."""
@@ -233,7 +234,7 @@ class WebScraper:
                 page = context.new_page()
                 stealth_sync(page)
                 logger.info(f"Navigating to Google search URL: {search_url}")
-                time.sleep(random.uniform(1, 3)) # Add a random delay before navigation
+                # time.sleep(random.uniform(1, 3)) # Add a random delay before navigation
                 response = page.goto(search_url, wait_until='load')
 
                 is_captcha = any('captcha' in frame.url for frame in page.frames)
@@ -274,7 +275,7 @@ class WebScraper:
     def _google_find_link(self, soup: BeautifulSoup, user_query: str) -> Tuple[str | None, str | None]:
         """Finds the best matching link from Google search results."""
         logger.info("Finding the best matching link from Google search results.")
-        time.sleep(random.uniform(0.5, 2)) # Add a random delay before processing results
+        # time.sleep(random.uniform(0.5, 2)) # Add a random delay before processing results
         articles = soup.find_all(class_='MjjYud')
         best_link = None
         best_text = None
@@ -338,7 +339,7 @@ class WebScraper:
 
                 if button_handle:
                     logger.info("Characteristics button found!")
-                    time.sleep(random.uniform(0.5, 1.5)) # Add a delay before clicking
+                    # time.sleep(random.uniform(0.5, 1.5)) # Add a delay before clicking
                     # Click the button
                     button_handle.click()
                     page.wait_for_selector(".EProductInfo-Content", timeout=5000)
@@ -372,7 +373,7 @@ class WebScraper:
                                 else:
                                     value = value_element.text.strip()
                             product_data[name] = value
-            time.sleep(random.uniform(1, 3)) # Add a delay after data extraction
+            # time.sleep(random.uniform(1, 3)) # Add a delay after data extraction
 
         except Exception as e:
             logger.error(f"An error occurred during data extraction: {e}")
@@ -396,7 +397,7 @@ class WebScraper:
                 page = context.new_page()
                 stealth_sync(page)
                 logger.info(f"Navigating to URL: {url_path}")
-                time.sleep(random.uniform(2, 5)) # Add a random delay before navigation
+                # time.sleep(random.uniform(2, 5)) # Add a random delay before navigation
                 response = page.goto(url_path, wait_until='load')
 
                 if response.status != 200:
@@ -508,7 +509,7 @@ class WebScraper:
         else:
             logger.warning(f"No relevant Yandex link found for query: {search_query}, product_id: {product_id}")
             self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but no link
-        time.sleep(random.uniform(5, 10)) # Add a delay between processing different products
+        # time.sleep(random.uniform(5, 10)) # Add a delay between processing different products
 
 def main(db_name='washing_machine'):
     logger.info("Starting main scraping process.")

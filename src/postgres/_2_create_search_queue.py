@@ -30,9 +30,9 @@ if __name__ == "__main__":
     df_to_insert['cnt_clean_search_query'] = None
     df_to_insert['clean_search_query'] = df_to_insert['product_name']
     df_to_insert['search_query'] = df_to_insert['product_name']
-    df_to_insert['searched'] = None
-    df_to_insert['scraped'] = None
-    df_to_insert['discard'] = None
+    df_to_insert['searched'] = -1
+    df_to_insert['scraped'] = -1
+    df_to_insert['discard'] = -1
     df_to_insert['product_details_yandex_link'] = None
     df_to_insert['product_yandex_name'] = None
 
