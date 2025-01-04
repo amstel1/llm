@@ -195,7 +195,7 @@ class WebScraper:
             reviews_collection='new_product_reviews'
         )
         self.postgres_connector = PostgresConnector()
-        self.user_agent_rotator = UserAgent() # Initialize UserAgent for rotation
+        self.user_agent_rotator = UserAgent(os=('windows', 'linux', 'macos'))
 
     def _launch_browser(self, p):
         """Helper function to launch the browser."""
@@ -226,6 +226,7 @@ class WebScraper:
             with sync_playwright() as p:
                 logger.info(f"Launching Playwright browser: {self.browser_select}")
                 browser = self._launch_browser(p) # Launch browser
+                # Get a desktop user agent
                 user_agent = self.user_agent_rotator.random
                 logger.info(f"Creating context with User-Agent: {user_agent}")
                 context = browser.new_context(user_agent=user_agent) # Set User-Agent in context
@@ -388,6 +389,7 @@ class WebScraper:
         try:
             with sync_playwright() as p:
                 browser = self._launch_browser(p) # Launch browser
+                # Get a desktop user agent
                 user_agent = self.user_agent_rotator.random
                 logger.info(f"Creating context with User-Agent: {user_agent}")
                 context = browser.new_context(user_agent=user_agent) # Set User-Agent in context
