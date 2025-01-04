@@ -2,15 +2,19 @@ import asyncio
 from typing import Dict, List, Tuple, Any, Literal
 from loguru import logger
 from undetected_playwright.sync_api import sync_playwright, Error as PlaywrightError
-from playwright_stealth import stealth_sync
 from bs4 import BeautifulSoup
 import extruct
 import pymongo
 import pandas as pd
 from sqlalchemy import create_engine, text, exc as sa_exc
-import sqlalchemy
-from datetime import datetime
 import os
+from typing import Tuple, Dict, List, Optional
+from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # Import TimeoutError
+from playwright_stealth import stealth_sync
+import extruct
+import time
+from requests_html import HTMLSession
 
 # Configuration using environment variables (recommended)
 EXECUTABLE_PATH = os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH', '/home/amstel/.cache/ms-playwright/chromium-1112/chrome-linux/chrome')
@@ -310,7 +314,83 @@ class WebScraper:
         logger.info(f"Best link found: {best_link}, with text: {best_text}")
         return best_link, best_text
 
-    def scrape_page_playwright(self, url_path: str) -> Tuple[Dict | None, List[Dict] | None, bool]:
+    def extract_product_data_dynamic_playwright(self, page, url_path: str) -> Tuple[Dict, Dict, bool]:
+        """
+        Extracts product data from a dynamically loaded page using an existing Playwright page.
+        Triggers AJAX loading for product characteristics if the button exists.
+
+        Args:
+            page: The Playwright page object.
+            url_path: The URL of the product page.
+
+        Returns:
+            A tuple containing:
+            - A dictionary where keys are property names and values are property values.
+            - Metadata extracted by extruct.
+            - A boolean indicating if an error occurred.
+        """
+        product_data = {}
+        mdata = {}
+        error_occurred = False
+
+        try:
+            # Check for the "Characteristics" button
+            # Wait for the button to appear on the page (adjust timeout as needed)
+            page.wait_for_selector(".ReviewsPageMainBase-CharacteristicsButton", timeout=5000)
+            # Extract metadata using extruct
+            button_handle = page.query_selector(".ReviewsPageMainBase-CharacteristicsButton")
+
+            if button_handle:
+                logger.info("Characteristics button found!")
+                # Get initial content (if needed for comparison)
+                content = page.content()
+                soup = BeautifulSoup(content, "html.parser")
+                product_info_content = soup.find("div", class_="EProductInfo-Content")
+                initial_content = product_info_content.prettify() if product_info_content else ""
+
+                # initial_content2 = page.inner_html(".EProductInfo-Content").trim()
+
+                # Click the button
+                button_handle.click()
+                page.wait_for_selector(".EProductInfo-Content", timeout=5000)
+            else:
+                logger.info("Characteristics button not found.")
+
+            # Get the updated page content after potential AJAX calls
+            content = page.content()
+            soup = BeautifulSoup(content, "html.parser")
+            mdata = extruct.extract(soup.prettify(), syntaxes=['json-ld']).get('json-ld', {})
+
+            # Extract product data
+            product_info_content = soup.find("div", class_="EProductInfo-Content")
+            if product_info_content:
+                for section in product_info_content.find_all("li", class_="EProductSpecsFull-Item"):
+                    for row in section.find_all("tr", class_="EProductSpecs-Property"):
+                        name_element = row.find("span", class_="EProductSpecs-PropertyNameText")
+                        value_element = row.find("td", class_="EProductSpecs-PropertyValue")
+
+                        if name_element and value_element:
+                            name = name_element.text.strip()
+                            value_html_view = value_element.find("div", class_="HtmlView")
+                            if value_html_view:
+                                value = value_html_view.text.strip()
+                            else:
+                                value_label = value_element.find("label", class_="TextAccordion-Label")
+                                if value_label:
+                                    value = value_label.text.replace("…", "").replace("Ещё", "").strip()
+                                else:
+                                    value = value_element.text.strip()
+                            product_data[name] = value
+
+
+
+        except Exception as e:
+            logger.error(f"An error occurred during data extraction: {e}")
+            error_occurred = True
+
+        return product_data, mdata, error_occurred
+
+    def scrape_page_playwright(self, url_path: str) -> Tuple[Optional[Dict], Optional[List[Dict]], bool]:
         """Scrapes a web page using Playwright and extracts product details and reviews."""
         logger.info(f"Scraping page with Playwright: {url_path}")
         browser = None
@@ -318,7 +398,6 @@ class WebScraper:
         page = None
         try:
             with sync_playwright() as p:
-                logger.info(f"Launching Playwright browser: {self.browser_select}")
                 if self.browser_select == 'chromium':
                     browser = p.chromium.launch(executable_path=self.executable_path, headless=self.is_headless)
                 else:
@@ -334,19 +413,18 @@ class WebScraper:
                     logger.warning(f"Failed to load {url_path}, status code: {response.status}")
                     return None, None, True
 
-                content = page.content()
-                soup = BeautifulSoup(content, "html.parser")
-                mdata = extruct.extract(soup.prettify(), syntaxes=['microdata']).get('microdata')
+                # Use extract_product_data_dynamic_playwright to handle dynamic content
+                product_data, mdata, error_occurred = self.extract_product_data_dynamic_playwright(page, url_path)
+                if error_occurred:
+                    return None, None, True
 
-                product_details = self._parse_product(mdata)
-                reviews = self._parse_reviews(mdata)
+                # The rest of your existing logic to parse product details and reviews using mdata:
+                product_details = self._parse_product(mdata) if not error_occurred else {}
+                reviews = self._parse_reviews(mdata) if not error_occurred else None
+                product_data.update(product_details)
 
                 logger.info(f"Successfully scraped page: {url_path}")
-                return product_details, reviews, False
-
-        except PlaywrightError as e:
-            logger.error(f"Playwright error during scraping of {url_path}: {e}")
-            return None, None, True
+                return product_data, reviews, False
         except Exception as e:
             logger.error(f"Unexpected error during scraping of {url_path}: {e}")
             return None, None, True
@@ -354,68 +432,68 @@ class WebScraper:
             if page:
                 try:
                     page.close()
-                except:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Failed to close page: {e}")
             if context:
                 try:
                     context.close()
-                except:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Failed to close context: {e}")
             if browser:
                 try:
                     browser.close()
-                except:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Failed to close browser: {e}")
 
-    def _parse_product(self, mdata: List[Dict]) -> Dict | None:
-        """Parses product details from microdata."""
-        logger.info("Parsing product details from microdata.")
-        logger.debug(f"Microdata: {mdata}")
-        for el in mdata:
-            if el.get('type') == 'https://schema.org/Product':
-                properties = el.get('properties', {})
-                aggregate_rating = properties.get('aggregateRating', {}).get('properties', {})
-                product_data = {
-                    'product_category': properties.get('category'),
-                    'product_brand': properties.get('brand'),
-                    'product_name': properties.get('name'),
-                    'product_url': properties.get('url'),
-                    'product_image_url': properties.get('image'),
-                    'product_rating_value': aggregate_rating.get('ratingValue'),
-                    'product_best_rating': aggregate_rating.get('bestRating'),
-                    'product_worst_rating': aggregate_rating.get('worstRating'),
-                    'product_rating_count': aggregate_rating.get('ratingCount'),
-                    'product_review_count': aggregate_rating.get('reviewCount'),
-                }
-                logger.info(f"Successfully parsed product details: {product_data.get('product_name')}")
-                return product_data
-        logger.info("No product details found in microdata.")
-        return None
+    import logging
+    from typing import List, Dict
+
+    # Configure logging
+    logging.basicConfig(level=logging.INFO)
+    logger = logging.getLogger(__name__)
 
     def _parse_reviews(self, mdata: List[Dict]) -> List[Dict] | None:
         """Parses reviews from microdata."""
         logger.info("Parsing reviews from microdata.")
         logger.debug(f"Microdata: {mdata}")
         for el in mdata:
-            if el.get('type') == 'https://schema.org/Product':
+            if el.get('@type') == 'Product':
                 reviews_data = []
-                properties = el.get('properties', {})
-                reviews = properties.get('review')
+                reviews = el.get('review')
                 if isinstance(reviews, list):
                     for review in reviews:
-                        if isinstance(review, dict) and 'properties' in review:
-                            review_properties = review['properties']
-                            review_rating = review_properties.get('reviewRating', {}).get('properties', {})
+                        if isinstance(review, dict):
                             review_item = {
-                                'review_date_published': review_properties.get('datePublished'),
-                                'review_description': review_properties.get('description'),
-                                'review_rating_value': review_rating.get('ratingValue'),
-                                'review_best_rating': review_rating.get('bestRating'),
+                                'reviewBody': review.get('reviewBody'),
+                                'positiveNotes': review.get('positiveNotes'),
+                                'negativeNotes': review.get('negativeNotes'),
                             }
                             reviews_data.append(review_item)
                     logger.info(f"Successfully parsed {len(reviews_data)} reviews.")
                     return reviews_data
         logger.info("No reviews found in microdata.")
+        return None
+
+    def _parse_product(self, mdata: List[Dict]) -> Dict | None:
+        """Parses product details from microdata (flattened)."""
+        logger.info("Parsing product details from microdata.")
+        logger.debug(f"Microdata: {mdata}")
+        for el in mdata:
+            if el.get('@type') == 'Product':
+                product_data = {
+                    'product_brand_name': el.get('brand', {}).get('name'),
+                    'product_brand_type': el.get('brand', {}).get('@type'),
+                    'product_type': el.get('@type'),
+                    'product_aggregate_rating_count': el.get('aggregateRating', {}).get('ratingCount'),
+                    'product_aggregate_rating_review_count': el.get('aggregateRating', {}).get('reviewCount'),
+                    'product_aggregate_rating_type': el.get('aggregateRating', {}).get('@type'),
+                    'product_aggregate_rating_value': el.get('aggregateRating', {}).get('ratingValue'),
+                    'product_name': el.get('name'),
+                    'product_description': el.get('description'),
+                }
+                logger.info(f"Successfully parsed product details: {product_data.get('product_name')}")
+                return product_data
+        logger.info("No product details found in microdata.")
         return None
 
     def run_scraping(self, search_query: str, product_id: int):
@@ -431,7 +509,10 @@ class WebScraper:
         if yandex_link:
             logger.info(f"Found Yandex link: {yandex_link} for product_id: {product_id}")
             product_details, reviews, scrape_error = self.scrape_page_playwright(yandex_link)
-
+            product_details['id'] = product_id
+            product_details['search_query'] = search_query
+            product_details['url_path'] = yandex_link
+            reviews = [r.update({'id': product_id, 'search_query': search_query, 'url_path': yandex_link}) for r in reviews if r]
             if scrape_error:
                 logger.error(f"Failed to scrape data from {yandex_link} for product_id: {product_id}")
                 self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but failed scraping
@@ -444,13 +525,13 @@ class WebScraper:
             logger.warning(f"No relevant Yandex link found for query: {search_query}, product_id: {product_id}")
             self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but no link
 
-def main():
+def main(db_name='washing_machine'):
     logger.info("Starting main scraping process.")
     scraper = WebScraper(
         executable_path=EXECUTABLE_PATH,
         headless=IS_HEADLESS,
         browser_select=BROWSER_SELECT,
-        db_name='scraped_data'  # Specify your MongoDB database name
+        db_name=db_name,  # Specify your MongoDB database name
     )
     postgres = PostgresConnector()
     unsearched_products = postgres.get_unsearched_products()
@@ -461,15 +542,18 @@ def main():
 
     logger.info(f"Processing {len(unsearched_products)} unsearched products.")
     try:
-        for index, row in unsearched_products.iterrows():
-            product_id = row['id']
-            clean_search_query = row['clean_search_query']
-            logger.info(f"Starting scraping for product_id: {product_id} with query: {clean_search_query}")
-            scraper.run_scraping(search_query=clean_search_query, product_id=product_id)
-            logger.info(f"Finished scraping for product_id: {product_id}")
+        # for index, row in unsearched_products.iterrows():
+        #     product_id = row['id']
+        #     clean_search_query = row['clean_search_query']
+        #     logger.info(f"Starting scraping for product_id: {product_id} with query: {clean_search_query}")
+        #     scraper.run_scraping(search_query=clean_search_query, product_id=product_id)
+        #     logger.info(f"Finished scraping for product_id: {product_id}")
+        product_id = 1111111
+        clean_search_query = 'AEG LFR61944BE'
+        scraper.run_scraping(search_query=clean_search_query, product_id=product_id)  # debug this tomorrow
     except CaptchaDetected as e:
         logger.critical(f"Script execution stopped due to captcha: {e}")
     logger.info("Main scraping process finished.")
 
 if __name__ == '__main__':
-    main()
+    main(db_name='washing_machine')
