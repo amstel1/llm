@@ -198,13 +198,10 @@ class WebScraper:
         self.user_agent_rotator = UserAgent() # Initialize UserAgent for rotation
 
     def _launch_browser(self, p):
-        """Helper function to launch the browser with a random User-Agent."""
-        user_agent = self.user_agent_rotator.random
-        logger.info(f"Launching browser with User-Agent: {user_agent}")
+        """Helper function to launch the browser."""
         launch_options = {
             'executable_path': self.executable_path,
             'headless': self.is_headless,
-            'user_agent': user_agent,  # Set the User-Agent here
         }
         if self.browser_select == 'chromium':
             browser = p.chromium.launch(**launch_options)
@@ -228,8 +225,10 @@ class WebScraper:
         try:
             with sync_playwright() as p:
                 logger.info(f"Launching Playwright browser: {self.browser_select}")
-                browser = self._launch_browser(p) # Launch browser with rotating User-Agent
-                context = browser.new_context()
+                browser = self._launch_browser(p) # Launch browser
+                user_agent = self.user_agent_rotator.random
+                logger.info(f"Creating context with User-Agent: {user_agent}")
+                context = browser.new_context(user_agent=user_agent) # Set User-Agent in context
                 page = context.new_page()
                 stealth_sync(page)
                 logger.info(f"Navigating to Google search URL: {search_url}")
@@ -388,8 +387,10 @@ class WebScraper:
         page = None
         try:
             with sync_playwright() as p:
-                browser = self._launch_browser(p) # Launch browser with rotating User-Agent
-                context = browser.new_context()
+                browser = self._launch_browser(p) # Launch browser
+                user_agent = self.user_agent_rotator.random
+                logger.info(f"Creating context with User-Agent: {user_agent}")
+                context = browser.new_context(user_agent=user_agent) # Set User-Agent in context
                 page = context.new_page()
                 stealth_sync(page)
                 logger.info(f"Navigating to URL: {url_path}")
