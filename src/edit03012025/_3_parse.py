@@ -14,6 +14,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # Import
 from playwright_stealth import stealth_sync
 import extruct
 import time
+import random
+from fake_useragent import UserAgent
 from requests_html import HTMLSession
 
 # Configuration using environment variables (recommended)
@@ -193,6 +195,22 @@ class WebScraper:
             reviews_collection='new_product_reviews'
         )
         self.postgres_connector = PostgresConnector()
+        self.user_agent_rotator = UserAgent() # Initialize UserAgent for rotation
+
+    def _launch_browser(self, p):
+        """Helper function to launch the browser with a random User-Agent."""
+        user_agent = self.user_agent_rotator.random
+        logger.info(f"Launching browser with User-Agent: {user_agent}")
+        launch_options = {
+            'executable_path': self.executable_path,
+            'headless': self.is_headless,
+            'user_agent': user_agent,  # Set the User-Agent here
+        }
+        if self.browser_select == 'chromium':
+            browser = p.chromium.launch(**launch_options)
+        else:  # Assuming Firefox as the other option
+            browser = p.firefox.launch(**launch_options)
+        return browser
 
     def search_google(self, user_query: str) -> Tuple[str | None, str | None, bool]:
         """Performs a Google search and returns the best matching link."""
@@ -210,15 +228,12 @@ class WebScraper:
         try:
             with sync_playwright() as p:
                 logger.info(f"Launching Playwright browser: {self.browser_select}")
-                if self.browser_select == 'chromium':
-                    browser = p.chromium.launch(executable_path=self.executable_path, headless=self.is_headless)
-                else:  # Assuming Firefox as the other option
-                    browser = p.firefox.launch(executable_path=self.executable_path, headless=self.is_headless)
-
+                browser = self._launch_browser(p) # Launch browser with rotating User-Agent
                 context = browser.new_context()
                 page = context.new_page()
                 stealth_sync(page)
                 logger.info(f"Navigating to Google search URL: {search_url}")
+                time.sleep(random.uniform(1, 3)) # Add a random delay before navigation
                 response = page.goto(search_url, wait_until='load')
 
                 is_captcha = any('captcha' in frame.url for frame in page.frames)
@@ -259,6 +274,7 @@ class WebScraper:
     def _google_find_link(self, soup: BeautifulSoup, user_query: str) -> Tuple[str | None, str | None]:
         """Finds the best matching link from Google search results."""
         logger.info("Finding the best matching link from Google search results.")
+        time.sleep(random.uniform(0.5, 2)) # Add a random delay before processing results
         articles = soup.find_all(class_='MjjYud')
         best_link = None
         best_text = None
@@ -315,25 +331,21 @@ class WebScraper:
         try:
             # Check for the "Characteristics" button
             # Wait for the button to appear on the page (adjust timeout as needed)
-            page.wait_for_selector(".ReviewsPageMainBase-CharacteristicsButton", timeout=5000)
-            # Extract metadata using extruct
-            button_handle = page.query_selector(".ReviewsPageMainBase-CharacteristicsButton")
+            try:
+                page.wait_for_selector(".ReviewsPageMainBase-CharacteristicsButton", timeout=5000)
+                # Extract metadata using extruct
+                button_handle = page.query_selector(".ReviewsPageMainBase-CharacteristicsButton")
 
-            if button_handle:
-                logger.info("Characteristics button found!")
-                # Get initial content (if needed for comparison)
-                content = page.content()
-                soup = BeautifulSoup(content, "html.parser")
-                product_info_content = soup.find("div", class_="EProductInfo-Content")
-                initial_content = product_info_content.prettify() if product_info_content else ""
-
-                # initial_content2 = page.inner_html(".EProductInfo-Content").trim()
-
-                # Click the button
-                button_handle.click()
-                page.wait_for_selector(".EProductInfo-Content", timeout=5000)
-            else:
-                logger.info("Characteristics button not found.")
+                if button_handle:
+                    logger.info("Characteristics button found!")
+                    time.sleep(random.uniform(0.5, 1.5)) # Add a delay before clicking
+                    # Click the button
+                    button_handle.click()
+                    page.wait_for_selector(".EProductInfo-Content", timeout=5000)
+                else:
+                    logger.info("Characteristics button not found.")
+            except PlaywrightTimeoutError:
+                logger.info("Characteristics button not found within timeout.")
 
             # Get the updated page content after potential AJAX calls
             content = page.content()
@@ -360,8 +372,7 @@ class WebScraper:
                                 else:
                                     value = value_element.text.strip()
                             product_data[name] = value
-
-
+            time.sleep(random.uniform(1, 3)) # Add a delay after data extraction
 
         except Exception as e:
             logger.error(f"An error occurred during data extraction: {e}")
@@ -377,15 +388,12 @@ class WebScraper:
         page = None
         try:
             with sync_playwright() as p:
-                if self.browser_select == 'chromium':
-                    browser = p.chromium.launch(executable_path=self.executable_path, headless=self.is_headless)
-                else:
-                    browser = p.firefox.launch(executable_path=self.executable_path, headless=self.is_headless)
-
+                browser = self._launch_browser(p) # Launch browser with rotating User-Agent
                 context = browser.new_context()
                 page = context.new_page()
                 stealth_sync(page)
                 logger.info(f"Navigating to URL: {url_path}")
+                time.sleep(random.uniform(2, 5)) # Add a random delay before navigation
                 response = page.goto(url_path, wait_until='load')
 
                 if response.status != 200:
@@ -423,9 +431,6 @@ class WebScraper:
                     browser.close()
                 except Exception as e:
                     logger.warning(f"Failed to close browser: {e}")
-
-
-
 
     def _parse_reviews(self, mdata: List[Dict]) -> List[Dict] | None:
         """Parses reviews from microdata."""
@@ -500,6 +505,7 @@ class WebScraper:
         else:
             logger.warning(f"No relevant Yandex link found for query: {search_query}, product_id: {product_id}")
             self.postgres_connector.update_search_status(product_id, searched=1, scraped=-1) # Mark as searched but no link
+        time.sleep(random.uniform(5, 10)) # Add a delay between processing different products
 
 def main(db_name='washing_machine'):
     logger.info("Starting main scraping process.")
