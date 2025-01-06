@@ -11,7 +11,6 @@ from polyfuzz.models import TFIDF
 
 SCHEMA_NAME = 'washing_machine'  # Replace with your actual schema name
 
-
 class ProductMappingDo(Do):
     def process(self, data: Dict[str, Any]) -> Dict[str, Any]:
         main_details_df = data['step_0']['step_0'].rename(columns={'name': 'main_details_product_name'})
@@ -64,8 +63,7 @@ class ProductMappingDo(Do):
             aux_item_row = aux_items_df[aux_items_df['aux_items_product_name'] == product_name].iloc[0]
 
             # Get main_items_product_name using product_url
-
-            url, name = next(iter(list({k: v.replace('#desc', '') for k, v in main_items_map.items() if v == aux_item_row['aux_items_product_name']}.items())), (None, None))
+            url, name = next(iter(list({k: v for k, v in main_items_map.items() if v == product_name}.items())), (None, None))
             product_map_data.append({
                 'main_items_product_name': name,
                 'main_details_product_name': product_name,
@@ -85,9 +83,8 @@ class ProductMappingDo(Do):
             aux_item_row = aux_items_df[aux_items_df['aux_items_product_name'] == aux_item_name].iloc[0]
 
             # Get main_items_product_name using product_url
-            url, name = \
-            list({k: v.replace('#desc', '') for k, v in main_details_map.items() if v == main_detail_name}.items())[0]
-            main_item_product_name = main_items_map.get(url)
+            url_list = list({k: v for k, v in main_details_map.items() if v == main_detail_name}.keys())
+            main_item_product_name = main_items_map.get(url_list[0] if url_list else None)
 
             product_map_data.append({
                 'main_items_product_name': main_item_product_name,
@@ -99,9 +96,28 @@ class ProductMappingDo(Do):
                 'datetime_inserted': datetime.now()
             })
 
+        # Step 7: Populate with products only in main_details
+        main_details_only = set(main_details_df['main_details_product_name']) - set(aux_items_df['aux_items_product_name'])
+
+        for product_name in main_details_only:
+            main_detail_row = main_details_df[main_details_df['main_details_product_name'] == product_name].iloc[0]
+
+            # Try to find the corresponding entry in main_items based on product_url
+            main_item_row = main_items_df[main_items_df['product_url'] == main_detail_row['product_url']]
+            main_items_product_name = main_item_row['main_items_product_name'].iloc[0] if not main_item_row.empty else None
+
+            product_map_data.append({
+                'main_items_product_name': main_items_product_name,
+                'main_details_product_name': product_name,
+                'aux_items_product_name': None,  # Indicate it's only in main_details
+                'main_items_product_url': main_item_row['product_url'],
+                'aux_items_product_url': None,
+                'similarity_score': 1.0,  # Or some other indicator like 0 or None
+                'datetime_inserted': datetime.now()
+            })
+
         product_map_df = pd.DataFrame(product_map_data)
         return {'product_map': product_map_df}
-
 
 class ProductMapWrite(Write):
     def __init__(self, schema_name: str):
@@ -132,7 +148,6 @@ class ProductMapWrite(Write):
             dtypes=dtypes
         )
         writer.write({'step_0': product_map_df})
-
 
 ProductMappingJob = Job(
     reader=ReadChain(readers=[
