@@ -24,6 +24,8 @@ class ProductMappingDo(Do):
         # Filter out rows where product_name is None
         main_details_df = main_details_df.dropna(subset=['main_details_product_name'])
         main_items_df = main_items_df.dropna(subset=['main_items_product_name'])
+        main_items_df['product_url'] = main_items_df['product_url'].str.replace('#desc', '')
+
         aux_items_df = aux_items_df.dropna(subset=['aux_items_product_name'])
 
         main_details_df = main_details_df.drop_duplicates(subset=['main_details_product_name'])
@@ -64,11 +66,16 @@ class ProductMappingDo(Do):
 
             # Get main_items_product_name using product_url
             url, name = next(iter(list({k: v for k, v in main_items_map.items() if v == product_name}.items())), (None, None))
+            try:
+                if url:
+                    assert isinstance(url, str)
+            except AssertionError as e:
+                print(1)
             product_map_data.append({
                 'main_items_product_name': name,
                 'main_details_product_name': product_name,
                 'aux_items_product_name': product_name,
-                'main_items_product_url': aux_item_row['product_url'],
+                'main_items_product_url': url,
                 'aux_items_product_url': aux_item_row['product_url'],
                 'similarity_score': 1.0,
                 'datetime_inserted': datetime.now()
@@ -86,37 +93,59 @@ class ProductMappingDo(Do):
             url_list = list({k: v for k, v in main_details_map.items() if v == main_detail_name}.keys())
             main_item_product_name = main_items_map.get(url_list[0] if url_list else None)
 
+            if main_item_product_name:
+                main_item_row = main_items_df[main_items_df['main_items_product_name'] == main_item_product_name].iloc[0]
+                main_items_product_url = main_item_row['product_url']
+                assert isinstance(main_items_product_url, str)
+            elif url_list and main_details_map.get(url_list[0]):
+                assert isinstance(url_list[0], str)
+                main_items_product_url = url_list[0]
+            else:
+                main_items_product_url = None
             product_map_data.append({
                 'main_items_product_name': main_item_product_name,
                 'main_details_product_name': main_detail_name,
                 'aux_items_product_name': aux_item_name,
-                'main_items_product_url': aux_item_row['product_url'],
+                'main_items_product_url': main_items_product_url,
                 'aux_items_product_url': aux_item_row['product_url'],
                 'similarity_score': row['Similarity'],
                 'datetime_inserted': datetime.now()
             })
 
-        # Step 7: Populate with products only in main_details
-        main_details_only = set(main_details_df['main_details_product_name']) - set(aux_items_df['aux_items_product_name'])
+        # Step 7: Populate with products only in main_details (not already mapped)
+        mapped_main_details_names = {item['main_details_product_name'] for item in product_map_data}
+        main_details_to_map = main_details_df[~main_details_df['main_details_product_name'].isin(mapped_main_details_names)]
 
-        for product_name in main_details_only:
-            main_detail_row = main_details_df[main_details_df['main_details_product_name'] == product_name].iloc[0]
+        for index, main_detail_row in main_details_to_map.iterrows():
+            product_name = main_detail_row['main_details_product_name']
 
             # Try to find the corresponding entry in main_items based on product_url
             main_item_row = main_items_df[main_items_df['product_url'] == main_detail_row['product_url']]
             main_items_product_name = main_item_row['main_items_product_name'].iloc[0] if not main_item_row.empty else None
-
+            main_items_product_url = main_item_row['product_url'].iloc[0] if not main_item_row.empty else None
+            try:
+                if main_items_product_url:
+                    assert isinstance(main_items_product_url, str)
+            except AssertionError as e:
+                print(2)
             product_map_data.append({
                 'main_items_product_name': main_items_product_name,
                 'main_details_product_name': product_name,
                 'aux_items_product_name': None,  # Indicate it's only in main_details
-                'main_items_product_url': main_item_row['product_url'],
+                'main_items_product_url': main_items_product_url,
                 'aux_items_product_url': None,
                 'similarity_score': 1.0,  # Or some other indicator like 0 or None
                 'datetime_inserted': datetime.now()
             })
 
         product_map_df = pd.DataFrame(product_map_data)
+        product_map_df = product_map_df.sort_values('similarity_score', ascending=False)
+        product_map_df.drop_duplicates(subset='main_details_product_name', inplace=True)
+        assert product_map_df['main_details_product_name'].nunique() == product_map_df.shape[0]
+        product_map_df.insert(0, 'product_id', range(1, len(product_map_df) + 1)) # Add unique product_id
+        product_map_df['product_id'] = product_map_df['product_id'].astype(int)
+        product_map_df['similarity_score'] = product_map_df['similarity_score'].astype(float)
+        # product_map_df['main_items_product_url'] = product_map_df['main_items_product_url'].apply(lambda x: x.values[)
         return {'product_map': product_map_df}
 
 class ProductMapWrite(Write):
@@ -129,23 +158,24 @@ class ProductMapWrite(Write):
             logger.info("No product mappings to write.")
             return
 
-        product_map_df['datetime_inserted'] = pd.to_datetime(product_map_df['datetime_inserted'])
+        product_map_df['datetime_inserted'] = product_map_df['datetime_inserted'].astype(str)
 
         dtypes = {
-            'main_items_product_name': sqlalchemy.types.VARCHAR,
-            'main_details_product_name': sqlalchemy.types.VARCHAR,
-            'aux_items_product_name': sqlalchemy.types.VARCHAR,
-            'main_items_product_url': sqlalchemy.types.VARCHAR,
-            'aux_items_product_url': sqlalchemy.types.VARCHAR,
-            'similarity_score': sqlalchemy.types.FLOAT,
-            'datetime_inserted': sqlalchemy.types.DateTime(timezone=True),
+            'product_id': sqlalchemy.Integer(),
+            'main_items_product_name': sqlalchemy.VARCHAR(),
+            'main_details_product_name': sqlalchemy.VARCHAR(),
+            'aux_items_product_name': sqlalchemy.VARCHAR(),
+            'main_items_product_url': sqlalchemy.VARCHAR(),
+            'aux_items_product_url': sqlalchemy.VARCHAR(),
+            'similarity_score': sqlalchemy.Float(),
+            'datetime_inserted': sqlalchemy.DateTime(timezone=True),
         }
 
         writer = PostgresDataFrameWrite(
             schema_name=self.schema_name,
             table_name='product_map',
             if_exists='append',
-            dtypes=dtypes
+            # dtypes=dtypes,
         )
         writer.write({'step_0': product_map_df})
 
