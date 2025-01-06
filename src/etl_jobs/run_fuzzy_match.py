@@ -45,7 +45,7 @@ class ProductMappingDo(Do):
         fill -= intersect
         known -= intersect
 
-        # Step 3: Approximate match using TF-IDF
+        # Step 3: Approximate match using polyfuzz.TF-IDF
         tfidf = TFIDF(n_gram_range=(2, 2), min_similarity=0.7, top_n=1)
         from_mapping = {x: x for x in list(fill)}
         to_mapping = {x: x for x in list(known)}
@@ -61,33 +61,39 @@ class ProductMappingDo(Do):
 
         # Step 5: Populate with exact matches
         for product_name in intersect:
+            if 'EW6SM404W' in product_name:
+                print('a')
             main_detail_row = main_details_df[main_details_df['main_details_product_name'] == product_name].iloc[0]
-            aux_item_row = aux_items_df[aux_items_df['aux_items_product_name'] == product_name].iloc[0]
-
+            main_details_product_url = main_detail_row['product_url']
             # Get main_items_product_name using product_url
-            url, name = next(iter(list({k: v for k, v in main_items_map.items() if v == product_name}.items())), (None, None))
+            url, name = next(iter(list({k: v for k, v in main_items_map.items() if v == product_name}.items())),
+                             (None, None))
             try:
                 if url:
                     assert isinstance(url, str)
             except AssertionError as e:
                 print(1)
-            product_map_data.append({
-                'main_items_product_name': name,
-                'main_details_product_name': product_name,
-                'aux_items_product_name': product_name,
-                'main_items_product_url': url,
-                'aux_items_product_url': aux_item_row['product_url'],
-                'similarity_score': 1.0,
-                'datetime_inserted': datetime.now()
-            })
+            for _, aux_item_row in aux_items_df[aux_items_df['aux_items_product_name'] == product_name].drop_duplicates().iterrows():
+                product_map_data.append({
+                    'main_items_product_name': name,
+                    'main_details_product_name': product_name,
+                    'aux_items_product_name': product_name,
+                    'main_items_product_url': url,
+                    'main_details_product_url': main_details_product_url,
+                    'aux_items_product_url': aux_item_row['product_url'],
+                    'similarity_score': 1.0,
+                    'datetime_inserted': datetime.now()
+                })
 
         # Step 6: Populate with approximate matches
         for index, row in temp_tfidf.iterrows():
             main_detail_name = row['OriginalTo']
             aux_item_name = row['OriginalFrom']
-
+            if 'EW6SM404W' in main_detail_name  or 'EW6SM404W' in aux_item_name:
+                print('b')
             main_detail_row = main_details_df[main_details_df['main_details_product_name'] == main_detail_name].iloc[0]
-            aux_item_row = aux_items_df[aux_items_df['aux_items_product_name'] == aux_item_name].iloc[0]
+            main_details_product_url = main_detail_row['product_url']
+
 
             # Get main_items_product_name using product_url
             url_list = list({k: v for k, v in main_details_map.items() if v == main_detail_name}.keys())
@@ -102,15 +108,17 @@ class ProductMappingDo(Do):
                 main_items_product_url = url_list[0]
             else:
                 main_items_product_url = None
-            product_map_data.append({
-                'main_items_product_name': main_item_product_name,
-                'main_details_product_name': main_detail_name,
-                'aux_items_product_name': aux_item_name,
-                'main_items_product_url': main_items_product_url,
-                'aux_items_product_url': aux_item_row['product_url'],
-                'similarity_score': row['Similarity'],
-                'datetime_inserted': datetime.now()
-            })
+            for _, aux_item_row in aux_items_df[aux_items_df['aux_items_product_name'] == aux_item_name].drop_duplicates().iterrows():
+                product_map_data.append({
+                    'main_items_product_name': main_item_product_name,
+                    'main_details_product_name': main_detail_name,
+                    'aux_items_product_name': aux_item_name,
+                    'main_items_product_url': main_items_product_url,
+                    'main_details_product_url': main_details_product_url,
+                    'aux_items_product_url': aux_item_row['product_url'],
+                    'similarity_score': row['Similarity'],
+                    'datetime_inserted': datetime.now()
+                })
 
         # Step 7: Populate with products only in main_details (not already mapped)
         mapped_main_details_names = {item['main_details_product_name'] for item in product_map_data}
@@ -118,9 +126,11 @@ class ProductMappingDo(Do):
 
         for index, main_detail_row in main_details_to_map.iterrows():
             product_name = main_detail_row['main_details_product_name']
-
+            if 'EW6SM404W' in product_name:
+                print('c')
+            main_details_product_url = main_detail_row['product_url']
             # Try to find the corresponding entry in main_items based on product_url
-            main_item_row = main_items_df[main_items_df['product_url'] == main_detail_row['product_url']]
+            main_item_row = main_items_df[main_items_df['product_url'] == main_details_product_url]
             main_items_product_name = main_item_row['main_items_product_name'].iloc[0] if not main_item_row.empty else None
             main_items_product_url = main_item_row['product_url'].iloc[0] if not main_item_row.empty else None
             try:
@@ -133,19 +143,21 @@ class ProductMappingDo(Do):
                 'main_details_product_name': product_name,
                 'aux_items_product_name': None,  # Indicate it's only in main_details
                 'main_items_product_url': main_items_product_url,
+                'main_details_product_url': main_details_product_url,
                 'aux_items_product_url': None,
                 'similarity_score': 1.0,  # Or some other indicator like 0 or None
                 'datetime_inserted': datetime.now()
             })
 
         product_map_df = pd.DataFrame(product_map_data)
-        product_map_df = product_map_df.sort_values('similarity_score', ascending=False)
-        product_map_df.drop_duplicates(subset='main_details_product_name', inplace=True)
-        assert product_map_df['main_details_product_name'].nunique() == product_map_df.shape[0]
-        product_map_df.insert(0, 'product_id', range(1, len(product_map_df) + 1)) # Add unique product_id
+        # product_map_df = product_map_df.sort_values('similarity_score', ascending=False)
+        # product_map_df.drop_duplicates(subset='main_details_product_name', inplace=True)
+        # assert product_map_df['main_details_product_name'].nunique() == product_map_df.shape[0]
+        prod_id_mapper = dict((v,i) for i,v in enumerate(product_map_df['main_details_product_name'].unique()))
+        product_map_df['product_id'] = product_map_df['main_details_product_name'].map(prod_id_mapper)
         product_map_df['product_id'] = product_map_df['product_id'].astype(int)
         product_map_df['similarity_score'] = product_map_df['similarity_score'].astype(float)
-        # product_map_df['main_items_product_url'] = product_map_df['main_items_product_url'].apply(lambda x: x.values[)
+
         return {'product_map': product_map_df}
 
 class ProductMapWrite(Write):
@@ -166,6 +178,7 @@ class ProductMapWrite(Write):
             'main_details_product_name': sqlalchemy.VARCHAR(),
             'aux_items_product_name': sqlalchemy.VARCHAR(),
             'main_items_product_url': sqlalchemy.VARCHAR(),
+            'main_details_product_url': sqlalchemy.VARCHAR(),
             'aux_items_product_url': sqlalchemy.VARCHAR(),
             'similarity_score': sqlalchemy.Float(),
             'datetime_inserted': sqlalchemy.DateTime(timezone=True),
@@ -174,7 +187,7 @@ class ProductMapWrite(Write):
         writer = PostgresDataFrameWrite(
             schema_name=self.schema_name,
             table_name='product_map',
-            if_exists='append',
+            if_exists='replace',
             # dtypes=dtypes,
         )
         writer.write({'step_0': product_map_df})

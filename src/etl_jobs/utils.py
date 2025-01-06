@@ -18,7 +18,7 @@ class ItemListDo(Do):
         # if data is list of lists
         assert isinstance(data, dict)
         data = data.get("step_0")
-        if isinstance(data, list) and isinstance(data[0], list):
+        if data is not None and isinstance(data, list) and len(data) > 0 and isinstance(data[0], list):
             data = [item for sublist in data for item in sublist]
         df = pd.DataFrame(data)
         if 'product_price' in df.columns: df['product_price'] = df['product_price'].astype(str).replace(' ', '').replace(',', '.').astype(float)

@@ -226,7 +226,7 @@ class Step1:
                     table_name='product_item_list_to_fill',  # ! IMPORTANT, 21VEK GOES TO product_item_list_to_fill, NOT product_item_list
                     insert_unique=True,
                     index_column="product_url",
-                    if_exists='replace' # it's the first to be launced in the sequence of jobs, so replace
+                    if_exists='append' # it's the first to be launced in the sequence of jobs, so replace
                 ),
             )
             this_job.run()

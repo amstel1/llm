@@ -195,8 +195,8 @@ class WebScraper:
             reviews_collection='new_product_reviews'
         )
         self.postgres_connector = PostgresConnector()
-        # self.user_agent_rotator = UserAgent(os=('windows', 'linux', 'macos'))
-        self.user_agent_rotator = UserAgent(os=( 'linux',))
+        self.user_agent_rotator = UserAgent(os=('windows', 'linux', 'macos'))
+        # self.user_agent_rotator = UserAgent(os=( 'linux',))
 
     def _launch_browser(self, p):
         """Helper function to launch the browser."""

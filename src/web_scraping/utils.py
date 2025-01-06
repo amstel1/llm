@@ -237,15 +237,16 @@ class Vek21Extractor(HtmlExtractor):
         results = []
         logger.warning(f'response type {type(response)}')
         logger.warning(f'response {(response)}')
-        for i, selector in enumerate(response.css('div[class^="ListingProduct_product"]')):
+        for i, selector in enumerate(response.css('div[class^="ListingProductV2_product__kGFbz"]')):
             item_features = {}
-            item_features['product_url'] = self.base_url + selector.css('p[class^="CardInfo"] a::attr(href)').get()
-            item_features['product_image_url'] = selector.css('div[class^="CardMedia_mediaContainer"] img::attr(src)').get()
-            item_features['product_name'] = selector.css('p[class^="CardInfo"] a::text').get()
-            # product_price must be present
-            product_price_selector = selector.css('p[class^="CardPrice_currentPrice"]::text').get()
+            item_features['product_url'] = self.base_url + selector.css('a[data-testid="card-info"]::attr(href)').get()
+            item_features['product_image_url'] = selector.css('div[data-testid="image-container"] img::attr(src)').get()
+            item_features['product_name'] = selector.css('a[data-testid="card-info"] span::text').get()
+            product_price_selector = selector.css('span[data-testid="card-current-price"]::text').get()
             if product_price_selector:
-                item_features['product_price'] = float(product_price_selector.replace('\xa0','').replace(' ','').replace('р.', '').replace(',','.').strip())
+                item_features['product_price'] = float(
+                    product_price_selector.replace('\xa0', '').replace(' ', '').replace('р.', '').replace(',',
+                                                                                                          '.').strip())
             else:
                 item_features['product_price'] = None
             item_features['product_type_url'] = product_type_url
@@ -455,8 +456,8 @@ class CustomCrawler:
             'FEED_URI': 'output.csv',
             'DEPTH_LIMIT': 2,
             # 'CLOSESPIDER_PAGECOUNT': 3,
-            'DOWNLOAD_DELAY': 2,  # https://docs.scrapy.org/en/latest/topics/settings.html#std-setting-DOWNLOAD_DELAY
-            'RANDOMIZE_DOWNLOAD_DELAY': True,  # https://docs.scrapy.org/en/latest/topics/settings.html#std-setting-RANDOMIZE_DOWNLOAD_DELAY
+            # 'DOWNLOAD_DELAY': 2,  # https://docs.scrapy.org/en/latest/topics/settings.html#std-setting-DOWNLOAD_DELAY
+            'RANDOMIZE_DOWNLOAD_DELAY': False,  # https://docs.scrapy.org/en/latest/topics/settings.html#std-setting-RANDOMIZE_DOWNLOAD_DELAY
         })
 
     def yield_output(self, data):

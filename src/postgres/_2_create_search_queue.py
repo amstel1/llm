@@ -16,7 +16,7 @@ database = 'scraperdb'
 
 if __name__ == "__main__":
     # Define the source view and target table details
-    source_view_name = 'washing_machine.product'
+    source_view_name = 'washing_machine.washing_machine'
     target_schema = 'washing_machine'
     target_table = 'new_search_queue'
 
